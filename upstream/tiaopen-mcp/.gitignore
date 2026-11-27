@@ -1,0 +1,12 @@
+node_modules/
+
+# MCP output / scratch areas - project-specific, not tracked
+work/
+scl/
+tmp/
+
+# IDE
+.vscode/
+
+*.log
+empty.json
