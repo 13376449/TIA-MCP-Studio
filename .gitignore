@@ -1,0 +1,33 @@
+# 闭源商业 EULA 项目，严禁纳入 Git 提交或推送到公开 GitHub
+external/tiacommander-mcp/
+
+# Node.js / 前端构建产物
+node_modules/
+dist/
+build/
+.vite/
+.next/
+
+# .NET / Visual Studio 临时与用户文件（注意：保留 upstream/TIA_Portal_Openness_MCP/runtime/）
+.vs/
+*.user
+*.suo
+*.cache
+TestResults/
+src/**/bin/
+src/**/obj/
+upstream/tia-portal-mcp/**/bin/
+upstream/tia-portal-mcp/**/obj/
+upstream/tiaportal-mcp/**/bin/
+upstream/tiaportal-mcp/**/obj/
+
+# 环境配置与日志
+.env
+.env.local
+*.local.json
+*.log
+logs/
+
+# 操作系统文件
+.DS_Store
+Thumbs.db
