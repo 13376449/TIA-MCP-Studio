@@ -1,0 +1,45 @@
+{
+  "name": "totally-integrated-claude",
+  "version": "4.6.0",
+  "description": "Siemens TIA Portal engineering automation for Codex. Provides routed skills for Python TIA Scripting, C# Openness API, and Modular Application Creator / Module Builder workflows.",
+  "author": {
+    "name": "Łukasz Rafał Czarnacki",
+    "email": "czarnacki.lukasz.rafal@gmail.com"
+  },
+  "homepage": "https://czarnak.github.io/totally-integrated-claude",
+  "repository": "https://github.com/Czarnak/totally-integrated-claude",
+  "license": "MIT",
+  "keywords": [
+    "siemens",
+    "tia-portal",
+    "tia-openness",
+    "tia-scripting",
+    "modular-application-creator",
+    "module-builder",
+    "plc",
+    "hmi",
+    "scl",
+    "s7",
+    "automation",
+    "engineering"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Totally Integrated Claude",
+    "shortDescription": "Siemens TIA Portal engineering skills.",
+    "longDescription": "Siemens TIA Portal engineering automation with routed skills for Python TIA Scripting, C# Openness API, and Modular Application Creator / Module Builder workflows.",
+    "developerName": "Lukasz Rafal Czarnacki",
+    "category": "Development",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Use the TIA roadmap skill to plan a PLC automation task.",
+      "Inspect a TIA Portal Openness workflow for C# or Python.",
+      "Review a Modular Application Creator module and its generated ownership boundaries.",
+      "Draft an import/export workflow for PLC or HMI assets."
+    ]
+  }
+}

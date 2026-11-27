@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TIA MCP Studio — 博途 Openness 智能工作台</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部 42px 原生桌面融合标题栏 -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <div class="brand-logo" id="brand-logo-slot"></div>
+        <span class="brand-title">TIA MCP Studio</span>
+        <span class="version-pill mono" id="top-tia-version" title="当前绑定博途版本">检测中...</span>
+        <span class="engine-pill" title="Openness 引擎运行状态">
+          <span class="status-dot" id="top-worker-dot"></span>
+          <span class="mono" id="top-worker-state">待机</span>
+        </span>
+      </div>
+
+      <div class="titlebar-right">
+        <!-- 安全模式分段快捷切换器 -->
+        <div class="segmented-control" id="top-mode-switcher" role="group" aria-label="安全模式快捷切换">
+          <button type="button" class="seg-btn active" data-quick-mode="read-only" title="只读审计模式（最安全）">只读</button>
+          <button type="button" class="seg-btn" data-quick-mode="read-write" title="受控写入模式（需预检与审批）">受控写</button>
+          <button type="button" class="seg-btn" data-quick-mode="full" title="完全模式（高危慎用）">完全</button>
+        </div>
+
+        <button class="btn btn-ghost btn-sm" id="btn-global-refresh" type="button" title="刷新全量状态"></button>
+
+        <button class="btn btn-ai-trigger btn-sm" id="btn-toggle-copilot" type="button" title="打开/收起 AI 助手副驾抽屉">
+          <span id="copilot-btn-icon"></span>
+          <span>AI 助手</span>
+        </button>
+
+        <!-- 预留 140px 给 Windows titleBarOverlay 最小化/最大化/关闭按钮 -->
+        <div class="window-controls-spacer" aria-hidden="true"></div>
+      </div>
+    </header>
+
+    <!-- 主体工作区：左侧 5 大直觉分区导航 + 中间主视图 + 右侧 AI 副驾抽屉 -->
+    <div class="workspace">
+      <aside class="sidebar" aria-label="主导航">
+        <nav class="nav-list" id="nav-list">
+          <button class="nav-item active" data-tab="home" type="button">
+            <span class="nav-svg" data-icon="home"></span>
+            <span class="nav-label">首页·快速开始</span>
+          </button>
+          <button class="nav-item" data-tab="agent" type="button">
+            <span class="nav-svg" data-icon="ai"></span>
+            <span class="nav-label">AI 工程助手</span>
+          </button>
+          <button class="nav-item" data-tab="engine" type="button">
+            <span class="nav-svg" data-icon="engine"></span>
+            <span class="nav-label">博途引擎</span>
+          </button>
+          <button class="nav-item" data-tab="toolbox" type="button">
+            <span class="nav-svg" data-icon="toolbox"></span>
+            <span class="nav-label">PLC 工具箱</span>
+          </button>
+          <button class="nav-item" data-tab="system" type="button">
+            <span class="nav-svg" data-icon="shield"></span>
+            <span class="nav-label">安全与系统</span>
+            <span class="nav-badge hidden" id="nav-approval-badge">0</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="sidebar-tip">
+            <div class="meta-row">
+              <span>当前模型</span>
+              <span class="mono text-accent" id="sidebar-active-model">未配置</span>
+            </div>
+            <div class="meta-row">
+              <span>无界面预热</span>
+              <span class="mono" id="sidebar-prewarm-status">未启动</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-content" id="main-content">
+        <section class="tab-panel active" id="panel-home"></section>
+        <section class="tab-panel" id="panel-agent"></section>
+        <section class="tab-panel" id="panel-engine"></section>
+        <section class="tab-panel" id="panel-toolbox"></section>
+        <section class="tab-panel" id="panel-system"></section>
+      </main>
+
+      <!-- 全局右侧可滑出 AI 副驾抽屉 (420px) -->
+      <aside class="copilot-drawer hidden" id="copilot-drawer" aria-label="AI 副驾抽屉"></aside>
+    </div>
+
+    <!-- 底部精简状态条 -->
+    <footer class="statusbar">
+      <div class="statusbar-left">
+        <span class="status-inline">
+          <span class="status-dot" id="bar-sse-dot"></span>
+          <span class="mono" id="bar-sse-text">SSE 连接中</span>
+        </span>
+        <button type="button" class="log-ticker" id="btn-toggle-log-drawer" title="点击展开完整实时日志">
+          <span class="log-ticker-icon" id="bar-log-icon"></span>
+          <span class="mono" id="bar-latest-log">等待实时日志流...</span>
+        </button>
+      </div>
+      <div class="statusbar-right">
+        <span class="status-inline">
+          <span class="text-muted">写锁:</span>
+          <span class="mono" id="bar-lock-status">空闲</span>
+        </span>
+        <span class="status-inline">
+          <span class="text-muted">服务:</span>
+          <span class="mono text-ok" id="bar-health-text">在线</span>
+        </span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- 底部可展开完整日志抽屉 -->
+  <div class="log-drawer hidden" id="log-drawer">
+    <div class="log-drawer-header">
+      <div class="flex-row">
+        <strong>实时 SSE 系统日志</strong>
+        <span class="tag mono" id="drawer-sse-badge">连接中</span>
+      </div>
+      <div class="flex-row">
+        <select class="select" id="drawer-log-filter" style="width:110px; padding:3px 8px;">
+          <option value="all">全部级别</option>
+          <option value="info">INFO</option>
+          <option value="warn">WARN</option>
+          <option value="error">ERROR</option>
+        </select>
+        <button class="btn btn-sm" id="drawer-btn-clear" type="button">清空</button>
+        <button class="btn btn-ghost btn-sm" id="drawer-btn-close" type="button">收起 ✕</button>
+      </div>
+    </div>
+    <div class="log-terminal" id="drawer-log-terminal"></div>
+  </div>
+
+  <!-- 模型 API 配置模态框 -->
+  <div class="modal-backdrop hidden" id="agent-profile-modal"></div>
+
+  <!-- 全局通知 Toast 容器 -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

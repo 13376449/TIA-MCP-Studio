@@ -1,0 +1,4 @@
+interface:
+  display_name: "TIA Openness Control"
+  short_description: "Automate TIA Portal V15-V21 via Openness"
+  default_prompt: "Use $tia-openness-control to detect the installed TIA Portal version and plan a safe Openness automation."

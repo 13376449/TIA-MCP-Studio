@@ -1,0 +1,1071 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description"
+    content="Totally Integrated Claude routes Siemens TIA Portal automation tasks across Claude Code, Codex, Antigravity CLI, Python TIA Scripting, C# Openness, and Modular Application Creator workflows." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Totally Integrated Claude" />
+  <meta property="og:description"
+    content="A routed agent workflow for Siemens TIA Portal automation across Python TIA Scripting, C# Openness, Modular Application Creator, and Add-Ins." />
+  <meta property="og:url" content="https://czarnak.github.io/totally-integrated-claude/" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Totally Integrated Claude" />
+  <meta name="twitter:description"
+    content="Install a routed TIA Portal automation skillset for Claude Code, Codex, and Antigravity CLI." />
+  <link rel="canonical" href="https://czarnak.github.io/totally-integrated-claude/" />
+  <link rel="icon"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23174468'/%3E%3Ctext x='32' y='39' text-anchor='middle' font-family='Arial,sans-serif' font-size='20' font-weight='700' fill='white'%3ETIA%3C/text%3E%3C/svg%3E" />
+  <title>Totally Integrated Claude</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #172022;
+      --muted: #536569;
+      --quiet: #6d7b7e;
+      --line: #dce5e4;
+      --panel: #ffffff;
+      --panel-soft: #f5f8f7;
+      --page: #eef4f2;
+      --blue: #1f5f99;
+      --blue-dark: #174468;
+      --green: #26705a;
+      --green-dark: #174d3d;
+      --gold: #9a6a18;
+      --red: #a84332;
+      --shadow: 0 18px 44px rgba(19, 38, 42, 0.12);
+      --radius: 8px;
+      --max: 1180px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--page);
+      font-family:
+        Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+        "Segoe UI", sans-serif;
+      line-height: 1.55;
+    }
+
+    a {
+      color: inherit;
+      text-decoration-color: rgba(31, 95, 153, 0.35);
+      text-underline-offset: 0.22em;
+    }
+
+    a:hover {
+      color: var(--blue-dark);
+      text-decoration-color: currentColor;
+    }
+
+    a:focus-visible,
+    button:focus-visible {
+      outline: 3px solid rgba(31, 95, 153, 0.35);
+      outline-offset: 4px;
+      border-radius: 6px;
+    }
+
+    code {
+      color: #183f53;
+      background: #e8f0ef;
+      border: 1px solid #d6e2df;
+      border-radius: 5px;
+      padding: 0.08rem 0.32rem;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 0.92em;
+    }
+
+    pre {
+      margin: 0;
+      overflow-x: auto;
+      white-space: pre;
+      background: #132326;
+      color: #eaf4f2;
+      border-radius: var(--radius);
+      padding: 1rem;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    pre code {
+      display: block;
+      min-width: max-content;
+      color: inherit;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      font-size: 0.9rem;
+      line-height: 1.65;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: 1rem;
+      top: -4rem;
+      z-index: 20;
+      padding: 0.7rem 0.9rem;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      box-shadow: var(--shadow);
+    }
+
+    .skip-link:focus {
+      top: 1rem;
+    }
+
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: rgba(238, 244, 242, 0.9);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid rgba(23, 32, 34, 0.08);
+    }
+
+    .nav {
+      width: min(100% - 2rem, var(--max));
+      min-height: 4rem;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.7rem;
+      font-weight: 800;
+      letter-spacing: 0;
+      text-decoration: none;
+    }
+
+    .brand-mark {
+      width: 2rem;
+      height: 2rem;
+      border-radius: 7px;
+      display: grid;
+      place-items: center;
+      color: #ffffff;
+      background: var(--blue-dark);
+      box-shadow: inset 0 -10px 18px rgba(255, 255, 255, 0.14);
+      font-size: 0.86rem;
+      font-weight: 900;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .nav-links a {
+      padding: 0.55rem 0.7rem;
+      color: var(--muted);
+      text-decoration: none;
+      border-radius: 6px;
+      font-size: 0.94rem;
+      font-weight: 650;
+    }
+
+    .nav-links a:hover {
+      color: var(--ink);
+      background: rgba(255, 255, 255, 0.75);
+    }
+
+    main {
+      overflow: hidden;
+    }
+
+    .hero {
+      background:
+        linear-gradient(125deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.48)),
+        linear-gradient(180deg, #eef4f2 0%, #f8fbfa 72%, #ffffff 100%);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .hero-inner {
+      width: min(100% - 2rem, var(--max));
+      min-height: calc(100svh - 4rem);
+      margin: 0 auto;
+      padding: clamp(2.4rem, 5vw, 5.2rem) 0 clamp(1.8rem, 4vw, 3.2rem);
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(320px, 0.82fr);
+      gap: clamp(2rem, 5vw, 4.5rem);
+      align-items: center;
+    }
+
+    .eyebrow {
+      margin: 0 0 1rem;
+      color: var(--green-dark);
+      font-size: 0.82rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    h1,
+    h2,
+    h3 {
+      margin: 0;
+      line-height: 1.1;
+      letter-spacing: 0;
+    }
+
+    h1 {
+      max-width: 10ch;
+      font-size: clamp(3.2rem, 8vw, 6.5rem);
+      font-weight: 900;
+    }
+
+    .hero-copy {
+      max-width: 62rem;
+    }
+
+    .hero-lede {
+      max-width: 45rem;
+      margin: 1.35rem 0 0;
+      color: var(--muted);
+      font-size: clamp(1.1rem, 2vw, 1.35rem);
+      line-height: 1.55;
+    }
+
+    .hero-points {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.55rem;
+      margin: 1.5rem 0 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .hero-points li {
+      padding: 0.45rem 0.65rem;
+      color: #25484f;
+      background: rgba(255, 255, 255, 0.76);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      font-size: 0.92rem;
+      font-weight: 700;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-top: 1.8rem;
+    }
+
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 2.9rem;
+      padding: 0.7rem 1rem;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      font-weight: 800;
+      text-decoration: none;
+      transition:
+        transform 140ms ease,
+        box-shadow 140ms ease,
+        background 140ms ease;
+    }
+
+    .button:hover {
+      transform: translateY(-1px);
+      text-decoration: none;
+    }
+
+    .button.primary {
+      color: #ffffff;
+      background: var(--blue);
+      box-shadow: 0 12px 28px rgba(31, 95, 153, 0.22);
+    }
+
+    .button.secondary {
+      color: var(--blue-dark);
+      background: #ffffff;
+      border-color: var(--line);
+    }
+
+    .button.tertiary {
+      color: var(--ink);
+      background: transparent;
+      border-color: rgba(23, 32, 34, 0.14);
+    }
+
+    .hero-note {
+      margin: 1.25rem 0 0;
+      color: var(--quiet);
+      font-size: 0.95rem;
+    }
+
+    .route-visual {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: clamp(1rem, 3vw, 1.4rem);
+    }
+
+    .visual-label {
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1rem;
+      color: var(--quiet);
+      font-size: 0.84rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .flow {
+      display: grid;
+      gap: 0.75rem;
+    }
+
+    .node {
+      border: 1px solid var(--line);
+      background: var(--panel-soft);
+      border-radius: var(--radius);
+      padding: 0.95rem;
+    }
+
+    .node strong {
+      display: block;
+      font-size: 1rem;
+      line-height: 1.25;
+    }
+
+    .node span {
+      display: block;
+      margin-top: 0.25rem;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .node.router {
+      color: #ffffff;
+      background: var(--blue-dark);
+      border-color: var(--blue-dark);
+    }
+
+    .node.router span {
+      color: rgba(255, 255, 255, 0.76);
+    }
+
+    .flow-arrow {
+      min-height: 1.5rem;
+      display: grid;
+      place-items: center;
+      color: var(--quiet);
+      font-weight: 900;
+    }
+
+    .route-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.75rem;
+    }
+
+    .route-grid .node {
+      min-height: 7.2rem;
+    }
+
+    .route-grid .python {
+      border-top: 4px solid var(--green);
+    }
+
+    .route-grid .openness {
+      border-top: 4px solid var(--blue);
+    }
+
+    .route-grid .mac {
+      grid-column: 1 / -1;
+      border-top: 4px solid var(--green-dark);
+    }
+
+    .hero-next {
+      width: min(100% - 2rem, var(--max));
+      margin: -1.4rem auto 0;
+      padding-bottom: 1.4rem;
+      color: var(--quiet);
+      font-size: 0.95rem;
+    }
+
+    .section {
+      background: #ffffff;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .section.alt {
+      background: #f7faf9;
+    }
+
+    .section-inner {
+      width: min(100% - 2rem, var(--max));
+      margin: 0 auto;
+      padding: clamp(3.2rem, 6vw, 5.5rem) 0;
+    }
+
+    .section-head {
+      max-width: 46rem;
+      margin-bottom: clamp(1.5rem, 4vw, 2.4rem);
+    }
+
+    .section-head h2 {
+      font-size: clamp(2rem, 4vw, 3.2rem);
+      font-weight: 900;
+    }
+
+    .section-head p {
+      margin: 0.85rem 0 0;
+      color: var(--muted);
+      font-size: 1.05rem;
+    }
+
+    .feature-grid,
+    .skill-grid,
+    .example-grid,
+    .tool-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1rem;
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 1.15rem;
+      min-width: 0;
+    }
+
+    .panel h3 {
+      margin-bottom: 0.55rem;
+      font-size: 1.05rem;
+      font-weight: 850;
+    }
+
+    .panel p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.98rem;
+    }
+
+    .panel ul {
+      margin: 0.65rem 0 0;
+      padding-left: 1.1rem;
+      color: var(--muted);
+    }
+
+    .panel li+li {
+      margin-top: 0.35rem;
+    }
+
+    .wide-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+      gap: 1rem;
+      align-items: start;
+    }
+
+    .install-tabs {
+      display: grid;
+      gap: 1rem;
+    }
+
+    .install-block {
+      display: grid;
+      gap: 0.75rem;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 1rem;
+      min-width: 0;
+    }
+
+    .install-block h3 {
+      font-size: 1.05rem;
+    }
+
+    .install-block p {
+      margin: 0;
+      color: var(--muted);
+    }
+
+    .matrix {
+      width: 100%;
+      border-collapse: collapse;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--panel);
+    }
+
+    .matrix th,
+    .matrix td {
+      padding: 0.82rem 0.9rem;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .matrix th {
+      width: 32%;
+      color: var(--ink);
+      background: #eef4f2;
+      font-weight: 850;
+    }
+
+    .matrix td {
+      color: var(--muted);
+    }
+
+    .matrix tr:last-child th,
+    .matrix tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .callout {
+      margin-top: 1rem;
+      padding: 1rem;
+      border-left: 4px solid var(--green);
+      background: #edf7f3;
+      border-radius: 0 var(--radius) var(--radius) 0;
+      color: #244d42;
+    }
+
+    .callout strong {
+      display: block;
+      margin-bottom: 0.2rem;
+    }
+
+    .workflow-list {
+      counter-reset: step;
+      display: grid;
+      gap: 0.8rem;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .workflow-list li {
+      counter-increment: step;
+      display: grid;
+      grid-template-columns: 2.2rem minmax(0, 1fr);
+      gap: 0.8rem;
+      align-items: start;
+      padding: 1rem;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+    }
+
+    .workflow-list li::before {
+      content: counter(step);
+      width: 2.2rem;
+      height: 2.2rem;
+      display: grid;
+      place-items: center;
+      color: #ffffff;
+      background: var(--green-dark);
+      border-radius: 7px;
+      font-weight: 900;
+    }
+
+    .workflow-list strong {
+      display: block;
+      margin-bottom: 0.2rem;
+    }
+
+    .workflow-list span {
+      color: var(--muted);
+    }
+
+    .footer {
+      background: #132326;
+      color: #d9e8e5;
+    }
+
+    .footer-inner {
+      width: min(100% - 2rem, var(--max));
+      margin: 0 auto;
+      padding: 2rem 0;
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .footer a {
+      color: #ffffff;
+      text-decoration-color: rgba(255, 255, 255, 0.35);
+    }
+
+    .footer p {
+      margin: 0;
+      color: rgba(217, 232, 229, 0.75);
+    }
+
+    @media (max-width: 920px) {
+      .nav {
+        align-items: flex-start;
+        flex-direction: column;
+        padding: 0.8rem 0;
+      }
+
+      .nav-links {
+        justify-content: flex-start;
+      }
+
+      .hero-inner,
+      .wide-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .hero-inner {
+        min-height: auto;
+      }
+
+      h1 {
+        max-width: 12ch;
+      }
+
+      .feature-grid,
+      .skill-grid,
+      .example-grid,
+      .tool-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 620px) {
+      .nav-links a {
+        padding: 0.45rem 0.5rem;
+      }
+
+      h1 {
+        font-size: 3rem;
+      }
+
+      .cta-row,
+      .button {
+        width: 100%;
+      }
+
+      .route-grid,
+      .feature-grid,
+      .skill-grid,
+      .example-grid,
+      .tool-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .matrix,
+      .matrix tbody,
+      .matrix tr,
+      .matrix th,
+      .matrix td {
+        display: block;
+        width: 100%;
+      }
+
+      .matrix th {
+        border-bottom: 0;
+        padding-bottom: 0.35rem;
+      }
+
+      .matrix td {
+        padding-top: 0.35rem;
+      }
+
+      .footer-inner {
+        display: grid;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" id="top">
+    <nav class="nav" aria-label="Primary navigation">
+      <a class="brand" href="#top" aria-label="Totally Integrated Claude home">
+        <span class="brand-mark" aria-hidden="true">TIA</span>
+        <span>Totally Integrated Claude</span>
+      </a>
+      <div class="nav-links">
+        <a href="#install">Install</a>
+        <a href="#routing">Routing</a>
+        <a href="#skills">Skills</a>
+        <a href="#safety">Safety</a>
+        <a href="#examples">Examples</a>
+        <a href="https://github.com/Czarnak/totally-integrated-claude">GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-inner">
+        <div class="hero-copy">
+          <p class="eyebrow">Siemens TIA Portal automation for agentic coding tools</p>
+          <h1 id="hero-title">Totally Integrated Claude</h1>
+          <p class="hero-lede">
+            A routed skill framework that sends TIA Portal tasks to the right implementation path:
+            Claude Code, Codex, Antigravity CLI, Python TIA Scripting, C# Openness, or Modular Application Creator
+            workflows.
+          </p>
+          <ul class="hero-points" aria-label="Supported workflow areas">
+            <li>Python TIA Scripting</li>
+            <li>C# Openness</li>
+            <li>Modular Application Creator</li>
+            <li>Add-In authoring</li>
+          </ul>
+          <div class="cta-row" aria-label="Primary actions">
+            <a class="button primary" href="#install-claude">Install for Claude Code</a>
+            <a class="button secondary" href="#install-codex">Install for Codex</a>
+            <a class="button secondary" href="#install-antigravity">Install for Antigravity CLI</a>
+            <a class="button tertiary" href="https://github.com/Czarnak/totally-integrated-claude">View repository</a>
+          </div>
+          <p class="hero-note">
+            Use one task-oriented prompt. The routing skill chooses the API surface and loads the focused domain skill.
+          </p>
+        </div>
+
+        <div class="route-visual" role="img"
+          aria-label="Routing flow from user task to tia-openness-roadmap, then to Python TIA Scripting, C# Openness, and Modular Application Creator paths">
+          <div class="visual-label">
+            <span>Routing flow</span>
+            <span>Skill-first</span>
+          </div>
+          <div class="flow">
+            <div class="node">
+              <strong>User task</strong>
+              <span>PLC tags, HMI export, device hierarchy, networks, drives, MAC modules, import/export, Add-Ins.</span>
+            </div>
+            <div class="flow-arrow" aria-hidden="true">↓</div>
+            <div class="node router">
+              <strong>tia-openness-roadmap</strong>
+              <span>Chooses the correct path before code is written.</span>
+            </div>
+            <div class="flow-arrow" aria-hidden="true">↓</div>
+            <div class="route-grid">
+              <div class="node python">
+                <strong>Python TIA Scripting</strong>
+                <span>Everyday PLC, HMI, libraries, devices, and project lifecycle tasks.</span>
+              </div>
+              <div class="node openness">
+                <strong>C# Openness</strong>
+                <span>Advanced object-model traversal and full Openness API coverage.</span>
+              </div>
+              <div class="node mac">
+                <strong>MAC Module Builder</strong>
+                <span>Modular Application Creator lifecycle, resources, packaging, and qualification.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="hero-next">Below: install commands, prerequisites, skill map, safety rules, and prompts you can use
+        immediately.</p>
+    </section>
+
+    <section class="section" id="install" aria-labelledby="install-title">
+      <div class="section-inner">
+        <div class="section-head">
+          <p class="eyebrow">Quick start</p>
+          <h2 id="install-title">Install it where your agent already works.</h2>
+          <p>
+            The plugin ships bundled skills and configuration for Claude Code, Antigravity CLI, and Codex.
+            Clone the repository for local development or install from GitHub for daily use.
+          </p>
+        </div>
+
+        <div class="install-tabs">
+          <article class="install-block" id="install-claude">
+            <h3>Claude Code</h3>
+            <p>Add the marketplace repository from inside Claude Code.</p>
+            <pre><code>/plugin marketplace add Czarnak/totally-integrated-claude</code></pre>
+          </article>
+
+          <article class="install-block" id="install-codex">
+            <h3>Codex</h3>
+            <p>Codex reads the bundled plugin manifest and skills.</p>
+            <pre><code>codex plugin marketplace add Czarnak/totally-integrated-claude</code></pre>
+          </article>
+
+          <article class="install-block" id="install-antigravity">
+            <h3>Antigravity CLI</h3>
+            <p>Antigravity CLI reads the plugin manifest, bundled skills, and instructions.
+            </p>
+            <pre><code>agy plugin install https://github.com/Czarnak/totally-integrated-claude</code></pre>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section alt" id="routing" aria-labelledby="routing-title">
+      <div class="section-inner">
+        <div class="wide-grid">
+          <div class="section-head">
+            <p class="eyebrow">Why routing matters</p>
+            <h2 id="routing-title">Most TIA automation fails before coding starts.</h2>
+            <p>
+              The risky moment is path selection: wrong API, wrong language, wrong abstraction level.
+              Totally Integrated Claude routes first, then loads the right focused skill.
+            </p>
+          </div>
+
+          <ol class="workflow-list">
+            <li>
+              <div>
+                <strong>Describe the engineering task.</strong>
+                <span>Ask for PLC block analysis, HMI export, device traversal, MAC modules, or Add-In
+                  authoring.</span>
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>The roadmap skill selects the path.</strong>
+                <span>Routine workflows go to Python TIA Scripting; deeper object-model work goes to C# Openness.</span>
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>A domain skill narrows the work.</strong>
+                <span>Projects, devices, PLC, HMI, networks, drives, import/export, MAC, or Add-In workflows stay
+                  focused.</span>
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>The agent works with safer local context.</strong>
+                <span>Commands, prerequisites, safety rules, and implementation constraints are handled by the selected
+                  route.</span>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features" aria-labelledby="features-title">
+      <div class="section-inner">
+        <div class="section-head">
+          <p class="eyebrow">What users get</p>
+          <h2 id="features-title">A TIA Portal automation stack built for agent workflows.</h2>
+          <p>
+            The repository combines routed skills, environment checks, and safety guidance
+            into one installable workflow.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="panel">
+            <h3>Automatic routing</h3>
+            <p><code>tia-openness-roadmap</code> selects Python, C#, MAC Module Builder, or Add-In and loads the right focused skill.</p>
+          </article>
+          <article class="panel">
+            <h3>Python TIA Scripting</h3>
+            <p>Coverage for PLC blocks and tags, HMI, libraries, devices, and project lifecycle tasks.</p>
+          </article>
+          <article class="panel">
+            <h3>C# Openness</h3>
+            <p>Domain skills for the advanced Openness API areas that need object-model precision.</p>
+          </article>
+          <article class="panel">
+            <h3>Add-In development</h3>
+            <p>VS Code-oriented Siemens TIA Portal Add-In authoring workflow support.</p>
+          </article>
+          <article class="panel">
+            <h3>Modular Application Creator</h3>
+            <p>MAC V21.0.5 lifecycle, generated/custom ownership, resources, packaging, and evidence boundaries.</p>
+          </article>
+          <article class="panel">
+            <h3>Environment diagnostics</h3>
+            <p><code>tia-doctor</code> checks TIA Portal, Openness, and Python TIA Scripting prerequisites.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section alt" id="skills" aria-labelledby="skills-title">
+      <div class="section-inner">
+        <div class="section-head">
+          <p class="eyebrow">Skill map</p>
+          <h2 id="skills-title">Focused skills for each TIA Portal domain.</h2>
+          <p>
+            The routing layer prevents one overloaded prompt from carrying the entire TIA Portal object model.
+          </p>
+        </div>
+
+        <div class="skill-grid">
+          <article class="panel">
+            <h3>tia-openness-roadmap</h3>
+            <p>Entry point that chooses Python, C#, MAC Module Builder, diagnostic, or Add-In workflow.</p>
+          </article>
+          <article class="panel">
+            <h3>tia-python</h3>
+            <p>Python TIA Scripting for everyday project, PLC, HMI, library, and device operations.</p>
+          </article>
+          <article class="panel">
+            <h3>tia-csharp-common</h3>
+            <p>Shared C# Openness patterns, build guidance, and object-model conventions.</p>
+          </article>
+          <article class="panel">
+            <h3>tia-mac-module-builder</h3>
+            <p>Modular Application Creator modules, generated resources, packaging, and qualification.</p>
+          </article>
+          <article class="panel">
+            <h3>Project and devices</h3>
+            <p><code>tia-project-general</code> and <code>tia-devices-general</code> cover lifecycle and hardware
+              traversal.</p>
+          </article>
+          <article class="panel">
+            <h3>PLC and HMI</h3>
+            <p><code>tia-plc-operations</code> and <code>tia-hmi-operations</code> handle engineering artifacts and
+              exports.</p>
+          </article>
+          <article class="panel">
+            <h3>Networks, drives, import/export</h3>
+            <p>Focused support for networks, SIMATIC drives, file exchange, and automation handoffs.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="safety" aria-labelledby="safety-title">
+      <div class="section-inner">
+        <div class="wide-grid">
+          <div>
+            <div class="section-head">
+              <p class="eyebrow">Prerequisites and safety</p>
+              <h2 id="safety-title">Local engineering tools stay explicit.</h2>
+              <p>
+                All implementation paths require a working TIA Portal installation. Each path adds its own local
+                runtime,
+                assemblies, or source-file support on top.
+              </p>
+            </div>
+            <table class="matrix" aria-label="Baseline environment requirements">
+              <tbody>
+                <tr>
+                  <th scope="row">Baseline</th>
+                  <td>TIA Portal V17 or later.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Python path</th>
+                  <td>TIA Scripting Python package available.</td>
+                </tr>
+                <tr>
+                  <th scope="row">C# path</th>
+                  <td>Openness assemblies, .NET environment, and Siemens TIA Openness user group access.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div>
+            <article class="panel">
+              <h3>Environment diagnostics</h3>
+              <p>
+                Run <code>tia-doctor</code> when automation fails because of missing local prerequisites.
+                It is a read-only PowerShell probe for TIA Portal, Openness assemblies, Windows group membership,
+                and Python TIA Scripting.
+              </p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section alt" id="examples" aria-labelledby="examples-title">
+      <div class="section-inner">
+        <div class="section-head">
+          <p class="eyebrow">Prompt examples</p>
+          <h2 id="examples-title">Ask in engineering terms.</h2>
+          <p>
+            These prompts map natural language to a concrete implementation path and focused domain skill.
+          </p>
+        </div>
+
+        <div class="example-grid">
+          <article class="panel">
+            <h3>PLC engineering</h3>
+            <p>How do I read all PLC tag tables from an open TIA Portal project?</p>
+          </article>
+          <article class="panel">
+            <h3>HMI export</h3>
+            <p>Export all WinCC Unified screens and HMI tags from the current project.</p>
+          </article>
+          <article class="panel">
+            <h3>Device hierarchy</h3>
+            <p>Create a C# Openness workflow to traverse devices, device items, slots, and subslots.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="related" aria-labelledby="related-title">
+      <div class="section-inner">
+        <div class="section-head">
+          <p class="eyebrow">Related tools</p>
+          <h2 id="related-title">Install these when the workflow needs them.</h2>
+          <p>
+            Totally Integrated Claude routes the work. Some local capabilities still come from companion tools
+            or Siemens-specific development extensions.
+          </p>
+        </div>
+
+        <div class="tool-grid">
+          <article class="panel">
+            <h3>C# LSP plugin</h3>
+            <p><a href="https://github.com/anthropics/claude-plugins-official">Claude Plugins Official</a> provides the
+              C# language support boost.</p>
+          </article>
+          <article class="panel">
+            <h3>TIA Portal MCP Server</h3>
+            <p><a href="https://github.com/Czarnak/tia-portal-mcp">Install separately</a> when the agent should work
+              directly in TIA Portal V21.</p>
+          </article>
+          <article class="panel">
+            <h3>Reference projects</h3>
+            <p><a href="https://github.com/Czarnak/plc-block-scanner">PLC Block Scanner</a> and <a
+                href="https://github.com/Czarnak/tia-git-addin">TIA Git Add-In</a> show practical automation patterns.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <p>Totally Integrated Claude routes Siemens TIA Portal automation work before implementation starts.</p>
+      <p><a href="#top">Back to top</a> · <a href="https://github.com/Czarnak/totally-integrated-claude">Repository</a>
+      </p>
+    </div>
+  </footer>
+</body>
+
+</html>

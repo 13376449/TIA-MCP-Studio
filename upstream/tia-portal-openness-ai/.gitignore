@@ -1,0 +1,36 @@
+# Build output
+bin/
+obj/
+Debug/
+Release/
+x64/
+x86/
+
+# Visual Studio / .NET user files
+.vs/
+*.user
+*.suo
+*.rsuser
+*.userosscache
+*.sln.docstates
+
+# Generated Openness controller projects
+TiaOpennessController/
+script-test-output/
+
+# TIA Portal project artifacts and archives
+*.ap*
+*.zap*
+*.al*
+*.log
+System/
+
+# Local machine/runtime files
+*.tmp
+*.bak
+*.cache
+*.pid
+
+# OS files
+Thumbs.db
+Desktop.ini

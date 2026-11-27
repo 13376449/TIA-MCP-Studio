@@ -1,0 +1,12 @@
+# Release binaries are attached to GitHub Releases, not committed.
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*~
+.vscode/
+.idea/
+
+# Stray binaries (belong on Releases, never in git)
+*.exe
+*.zip

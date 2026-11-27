@@ -1,0 +1,77 @@
+{
+  "name": "tia-mcp-studio",
+  "version": "3.1.0",
+  "description": "TIA Portal MCP 统一可视化集成平台（控制面服务与原生桌面客户端）",
+  "type": "module",
+  "main": "src/desktop/electron-main.js",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node src/desktop/launchWindow.js",
+    "dev": "node src/desktop/launchWindow.js --no-window",
+    "test": "node --test tests/*.test.js",
+    "mcp-stdio": "node src/gateway/mcpStdioServer.js",
+    "build:portable": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-portable.ps1",
+    "build:exe": "node scripts/generate-icon.js && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.tiamcp.studio",
+    "productName": "TIA MCP Studio",
+    "asar": true,
+    "directories": {
+      "output": "dist/release",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "!dist/**/*",
+      "!data/**/*",
+      "!tests/**/*",
+      "!upstream/**/*",
+      "!external/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "upstream/TIA_Portal_Openness_MCP/runtime/v21",
+        "to": "runtime/v21"
+      },
+      {
+        "from": "src/bridge",
+        "to": "bridge"
+      },
+      {
+        "from": "upstream/TIA_Portal_Openness_MCP/manifest",
+        "to": "manifest"
+      },
+      {
+        "from": "upstream/TIA_Portal_Openness_MCP/templates",
+        "to": "templates"
+      }
+    ],
+    "win": {
+      "target": [
+        "portable",
+        "dir"
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "TIA-MCP-Studio-Portable-${version}.exe"
+    }
+  },
+  "keywords": [
+    "tia-portal",
+    "siemens",
+    "openness",
+    "mcp",
+    "industrial-automation"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  }
+}
