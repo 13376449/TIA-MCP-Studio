@@ -13,6 +13,7 @@ import { preflightScl } from './preflightScl.js';
 import { GATEWAY_EVENTS, WORKER_STATES } from '../shared/contracts.js';
 import * as detector from '../detector/index.js';
 import { createUniversalBridge } from '../bridge/index.js';
+import { V16_SCAFFOLD_SCHEMA, V16_SCAFFOLD_TOOL } from '../bridge/v16ScaffoldSpec.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -130,7 +131,7 @@ async function main() {
             .map((item) => ({
               name: item.name,
               description: item.description,
-              inputSchema: {
+              inputSchema: item.name === V16_SCAFFOLD_TOOL ? V16_SCAFFOLD_SCHEMA : {
                 type: 'object',
                 properties: Object.fromEntries(
                   (item.parameters || []).map((p) => [p, { type: 'string', description: p }]),
@@ -204,7 +205,7 @@ async function main() {
               : JSON.stringify(outcome.result, null, 2);
           writeRpcResponse(id, {
             content: [{ type: 'text', text }],
-            isError: false,
+            isError: outcome.result?.ok === false,
           });
         } else {
           writeRpcResponse(id, {

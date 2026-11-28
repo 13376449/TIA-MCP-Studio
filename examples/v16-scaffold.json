@@ -1,0 +1,49 @@
+{
+  "projectName": "V16PanelDemo",
+  "directoryPath": "C:\\Users\\ZSS\\Documents\\TiaMcpV16",
+  "templateProjectPath": "C:\\Users\\ZSS\\Documents\\TiaV16Discovery\\V16PanelTemplate\\V16PanelTemplate.ap16",
+  "plc": {
+    "name": "PLC_1",
+    "typeIdentifier": "OrderNumber:6ES7 212-1AE40-0XB0/V4.4",
+    "sources": [
+      {
+        "name": "Demo",
+        "blocks": [
+          "Demo"
+        ],
+        "content": "FUNCTION \"Demo\" : Void\r\nVERSION : 0.1\r\nBEGIN\r\n    \"DemoValue\" := 42;\r\nEND_FUNCTION\r\n"
+      }
+    ],
+    "tags": [
+      {
+        "name": "DemoValue",
+        "dataType": "Int",
+        "address": "%MW10"
+      }
+    ]
+  },
+  "hmi": {
+    "name": "Panel_1",
+    "typeIdentifier": "OrderNumber:6AV2 124-0GC01-0AX0/16.0.0.0",
+    "connectionName": "PLC_Link",
+    "tags": [
+      {
+        "name": "ReadValue",
+        "plcTag": "DemoValue"
+      }
+    ],
+    "screens": [
+      {
+        "name": "Overview",
+        "fields": [
+          {
+            "name": "ValueField",
+            "tag": "ReadValue",
+            "left": 30,
+            "top": 40
+          }
+        ]
+      }
+    ]
+  }
+}

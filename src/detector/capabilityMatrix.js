@@ -46,9 +46,9 @@ const FEATURE_CATALOG = [
     id: 'scaffold-project',
     category: '自动化建模',
     name: '一站式 PLC 站点与硬件建站 (ScaffoldProject)',
-    minVersion: 20,
+    minVersion: 16,
     nativeFrom: 21,
-    note: 'V21 由 TIA_Portal_Openness_MCP 原生支持；V20 可通过外部/预留运行时扩展。'
+    note: 'V16 使用带经典 HMI 集成连接的样板工程。V20/V21 使用对应运行时。'
   },
   {
     id: 'wincc-unified',
@@ -146,6 +146,17 @@ export function getCapabilityMatrix(environmentScan = {}) {
       };
     }
 
+    if (item.id === 'scaffold-project' && [17, 18, 19].includes(activeVersion)) {
+      return {
+        id: item.id,
+        category: item.category,
+        name: item.name,
+        status: 'unsupported',
+        engine: '当前版本无对应的 ScaffoldProject 工具',
+        minVersion: item.minVersion,
+        note: item.note,
+      };
+    }
     if (activeVersion < item.minVersion) {
       return {
         id: item.id,
