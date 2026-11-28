@@ -274,6 +274,7 @@ export async function createHttpServer(options = {}) {
 
   async function stop() {
     router.closeAllStreams();
+    await bridge?.closeSession?.();
     if (gatewayController && typeof gatewayController.stopWorker === 'function') {
       try {
         await gatewayController.stopWorker({ reason: 'server-shutdown' });

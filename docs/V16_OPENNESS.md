@@ -68,6 +68,22 @@ node scripts/test-v16-scaffold.mjs examples/v16-scaffold.json --apply
 
 原有写动作的 dryRun=true 返回执行计划。V16 由 runner 自行打开并关闭的工程在成功写入后保存，返回 saved=true。附加到现有实例时，使用 bridge_save_project 保存修改。
 
+## 常驻会话与独立编译
+
+| MCP 工具 | 参数和行为 |
+| --- | --- |
+| `bridge_session_start` | 预热 V16 Openness `16.0.0.0`。可提供 `projectPath` 打开工程 |
+| `bridge_session_status` | 查询常驻 worker PID、Portal PID 和工程路径 |
+| `bridge_session_close` | 释放常驻实例。需要保留未保存的修改时，先用 `bridge_save_project` 保存 |
+| `bridge_build_and_import_scl` | 接受 `sourcePath` 或 `content`，对指定 `plcName` 预检、生成或覆写程序块并编译。用 `dryRun: true` 执行离线预检，用 `save: true` 在成功后保存 |
+| `bridge_import_hmi_tags` | 接受 `sourcePath` 或 `content`，向经典 HMI 的根变量表文件夹导入或覆写 XML |
+| `bridge_import_hmi_screen` | 接受 `sourcePath` 或 `content`，向经典 HMI 的根画面文件夹导入或覆写 XML |
+| `bridge_compile_hmi` | 独立编译由 `hmiName` 选定的经典 HMI，返回错误和警告计数、消息明细及消息树 |
+
+每个网关进程可预热一个 V16 常驻实例。请求在同一 worker 中串行执行，已打开工程可省略 `projectPath`。切换工程前先关闭会话。网关退出或关闭 stdio 时会释放常驻实例。可用 `oneShot: true` 针对未被常驻实例占用的工程走单次执行路径。
+
+HMI 的 `hmiName` 接受设备名或软件名，工程中只有一个经典 HMI 时可省略。独立导入默认保存。要在导入和编译均成功后统一保存，请先预热并打开工程，两次导入传 `save: false`，最后对 `bridge_compile_hmi` 传 `save: true`。原生样本见 [V16 HMI fixtures](fixtures/v16-hmi/README.md)。
+
 ## 联调证据
 
 见 V16_TEST_RESULT.md。最终工程验收由使用方执行，本次联调范围为 V16 工程侧编译、保存及回读。

@@ -32,6 +32,7 @@ import { validateProfinetPlan } from './profinetPlanner.js';
 import { createAutoSaveGuard } from './autoSaveGuard.js';
 import { resolveStudioPaths } from '../shared/runtimePaths.js';
 import { validateV16Scaffold } from '../bridge/v16ScaffoldSpec.js';
+import { V16_TOOL_SCHEMAS } from '../bridge/v16Tools.js';
 
 const MAX_LOG_BUFFER = 500;
 const APPROVAL_TTL_MS = 30 * 60 * 1000;
@@ -592,6 +593,14 @@ export function createGatewayController({
       fallbackVersion: await resolveActiveVersion(),
     });
     const isBridgeTool = lower.startsWith('bridge_') || Object.prototype.hasOwnProperty.call(BRIDGE_TOOL_ACTION_MAP, lower);
+    const explicitVersion = args.version !== undefined && args.version !== null && args.version !== '';
+    if (V16_TOOL_SCHEMAS.has(lower) && (targetVersion !== 16 ||
+      (explicitVersion && Number(String(args.version).replace(/^v/i, '')) !== 16))) {
+      const error = new Error(`${lower} requires TIA Portal V16.`);
+      error.code = ERROR_CODES.VERSION_MISMATCH;
+      throw error;
+    }
+    const sessionPath = targetVersion === 16 ? bridge?.getSessionStatus?.().projectPath : undefined;
 
     const runner = async () => {
       if (isBridgeTool) {
@@ -659,7 +668,7 @@ export function createGatewayController({
     if (decision.requiresWriteLock) {
       const lockPath = lower === 'bridge_scaffold_project'
         ? validateV16Scaffold(args).projectPath
-        : targetProject;
+        : targetProject || sessionPath;
       return writeLock.withLock(
         lockPath,
         { operation: decision.effectiveToolName, owner: 'gateway' },
@@ -1074,8 +1083,13 @@ export function createGatewayController({
   }
 
   function getPrewarmStatus() {
+    const session = bridge?.getSessionStatus?.();
     return {
       ...prewarmState,
+      ...(session && (session.active || prewarmState.version === '16') ? {
+        active: Boolean(session?.active),
+        session,
+      } : {}),
       supportedVersions: getSupportedPrewarmVersions(),
     };
   }
@@ -1105,7 +1119,10 @@ export function createGatewayController({
     let engineType = verNum <= 20 ? 'universal-bridge' : 'openness-mcp-v21';
     let probeResult = null;
 
-    if (verNum <= 20 && bridge) {
+    if (verNum === 16 && bridge?.getSessionStatus) {
+      probeResult = await bridge.runAction('session_start', { version: '16' });
+      if (!probeResult.ok) throw new Error(probeResult.error);
+    } else if (verNum <= 20 && bridge) {
       engineType = 'universal-bridge';
       if (typeof bridge.probeOpenness === 'function') {
         probeResult = await bridge.probeOpenness(targetVersion);
@@ -1144,6 +1161,7 @@ export function createGatewayController({
   }
 
   async function stopPrewarm() {
+    await bridge?.closeSession?.();
     const prevVersion = prewarmState.version;
     prewarmState.active = false;
     prewarmState.version = null;

@@ -8,15 +8,18 @@ import path from 'node:path';
 import { classifyToolRisk } from './accessGate.js';
 import { resolveStudioPaths } from '../shared/runtimePaths.js';
 import { V16_SCAFFOLD_TOOL } from '../bridge/v16ScaffoldSpec.js';
+import { V16_PROJECT_TOOLS } from '../bridge/v16Tools.js';
 
 /** 网关与 Universal Bridge 内置工具清单 */
 const BUILTIN_CATALOG_TOOLS = [
+  ...V16_PROJECT_TOOLS,
   {
     name: V16_SCAFFOLD_TOOL,
     category: 'Bridge',
     description: 'Create, compile, save and verify a TIA Portal V16 PLC and classic HMI project. Defaults to offline validation.',
     riskLevel: 'write',
     minVersion: 16,
+    maxVersion: 16,
     parameters: ['version', 'spec', 'dryRun'],
     source: 'universal-bridge',
   },
@@ -471,8 +474,7 @@ export function searchTools({
       return false;
     }
     if (ver !== null && Number.isFinite(ver)) {
-      if (item.name === V16_SCAFFOLD_TOOL && ver !== 16) return false;
-      if (item.minVersion > ver) {
+      if (item.minVersion > ver || item.maxVersion < ver) {
         return false;
       }
       // 严禁跨版本混用：V16–V19 仅返回 gateway 与 universal-bridge 工具，绝不混入 V20/V21 openness-mcp 工具
