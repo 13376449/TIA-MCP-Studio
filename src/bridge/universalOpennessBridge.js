@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { resolveStudioPaths } from '../shared/runtimePaths.js';
 import { analyzeBlockSource } from './blockAnalyzer.js';
+import { validateV16Scaffold } from './v16ScaffoldSpec.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -88,7 +89,7 @@ export function createUniversalBridge(options = {}) {
   const execFileFn = options.execFileFn || execFileAsync;
 
   async function runAction(action, params = {}) {
-    if (!BRIDGE_ACTIONS.includes(action)) {
+    if (action !== 'scaffold_project' && !BRIDGE_ACTIONS.includes(action)) {
       return {
         ok: false,
         action,
@@ -96,8 +97,20 @@ export function createUniversalBridge(options = {}) {
       };
     }
 
-    const version = String(params.version || '21').replace(/^v/i, '');
+    const version = String(params.version || (action === 'scaffold_project' ? '16' : '21')).replace(/^v/i, '');
     const dryRun = Boolean(params.dryRun);
+    let scaffold;
+    if (action === 'scaffold_project') {
+      try {
+        if (version !== '16') throw new Error('scaffold_project requires TIA Portal V16.');
+        scaffold = validateV16Scaffold(params);
+      } catch (error) {
+        return { ok: false, action, version, error: error.message };
+      }
+      if (params.dryRun !== false) {
+        return { ok: true, action, version, dryRun: true, projectPath: scaffold.projectPath };
+      }
+    }
 
     if (process.platform !== 'win32' && !options.execFileFn) {
       return {
@@ -187,10 +200,18 @@ export function createUniversalBridge(options = {}) {
     if (dryRun) {
       args.push('-DryRun');
     }
+    if (params.headless === true) args.push('-Headless');
 
+    let requestDir;
     try {
+      if (scaffold) {
+        requestDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tia-v16-'));
+        const specPath = path.join(requestDir, 'spec.json');
+        fs.writeFileSync(specPath, JSON.stringify(scaffold.spec), 'utf8');
+        args.push('-SpecPath', specPath);
+      }
       const { stdout } = await execFileFn('powershell.exe', args, {
-        timeout: effectiveParams.timeoutMs || 25000,
+        timeout: effectiveParams.timeoutMs || (scaffold ? 300000 : version === '16' ? 120000 : 25000),
         windowsHide: true,
         maxBuffer: 8 * 1024 * 1024
       });
@@ -233,6 +254,8 @@ export function createUniversalBridge(options = {}) {
         ...(generatedSourcePath ? { generatedSourcePath } : {}),
         error: error?.message || String(error)
       };
+    } finally {
+      if (requestDir) fs.rmSync(requestDir, { recursive: true, force: true });
     }
   }
 

@@ -253,6 +253,9 @@ export function classifyToolRisk(toolName, args = {}) {
   const lower = rawLower.startsWith('bridge_') ? rawLower.slice('bridge_'.length) : rawLower;
   const compact = lower.replace(/[_-]/g, '');
   const rawCompact = rawLower.replace(/[_-]/g, '');
+  if (lower === 'scaffold_project' && rawLower.startsWith('bridge_')) {
+    return args.dryRun === false ? TOOL_RISK_LEVELS.WRITE : TOOL_RISK_LEVELS.READ;
+  }
 
   if (!lower) {
     return TOOL_RISK_LEVELS.HIGH_RISK;

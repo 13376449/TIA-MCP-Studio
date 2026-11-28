@@ -31,6 +31,7 @@ import {
 import { validateProfinetPlan } from './profinetPlanner.js';
 import { createAutoSaveGuard } from './autoSaveGuard.js';
 import { resolveStudioPaths } from '../shared/runtimePaths.js';
+import { validateV16Scaffold } from '../bridge/v16ScaffoldSpec.js';
 
 const MAX_LOG_BUFFER = 500;
 const APPROVAL_TTL_MS = 30 * 60 * 1000;
@@ -656,8 +657,11 @@ export function createGatewayController({
     };
 
     if (decision.requiresWriteLock) {
+      const lockPath = lower === 'bridge_scaffold_project'
+        ? validateV16Scaffold(args).projectPath
+        : targetProject;
       return writeLock.withLock(
-        targetProject,
+        lockPath,
         { operation: decision.effectiveToolName, owner: 'gateway' },
         runner,
       );

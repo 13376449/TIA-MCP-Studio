@@ -23,7 +23,8 @@
     'delete_block',
     'delete_tag_table',
     'delete_tag',
-    'delete_udt'
+    'delete_udt',
+    'scaffold_project'
   )]
   [string]$Action = 'probe',
   [string]$Version = '21',
@@ -40,7 +41,9 @@
   [string]$IncludeTags = 'true',
   [string]$IncludeDetails = 'false',
   [string]$AutoCompile = 'true',
-  [switch]$DryRun
+  [switch]$DryRun,
+  [switch]$Headless,
+  [string]$SpecPath = ''
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -48,7 +51,14 @@ $ErrorActionPreference = 'Stop'
 
 function Write-JsonResult {
   param([hashtable]$Payload)
-  $Payload | ConvertTo-Json -Depth 8 -Compress
+  if ($Payload.ok -and $owned -and $useV16Session -and $project -and $Action -in @(
+    'import_scl','import_block_xml','import_tags','import_udt','set_profinet',
+    'delete_device','delete_block','delete_tag_table','delete_tag','delete_udt'
+  )) {
+    $project.Save()
+    $Payload.saved = $true
+  }
+  $Payload | ConvertTo-Json -Depth 24 -Compress
 }
 
 function Find-OpennessTarget {
@@ -352,12 +362,13 @@ try {
 
   if ($Action -eq 'probe') {
     $procCount = @(Get-Process -Name 'Siemens.Automation.Portal' -ErrorAction SilentlyContinue).Count
+    $token = ($baseAsm.GetName().GetPublicKeyToken() | ForEach-Object { $_.ToString('x2') }) -join ''
     Write-JsonResult @{
       ok = $true
       action = 'probe'
       version = $target.version
       assemblyVersion = $target.assemblyVersion
-      publicKeyToken = $target.publicKeyToken
+      publicKeyToken = $token
       opennessPath = $target.opennessDir
       baseDllPath = $target.baseDllPath
       loadedAssemblies = $loadedAssemblies
@@ -367,9 +378,18 @@ try {
     exit 0
   }
 
+  $useV16Session = $target.version -eq '16'
+  if ($Action -eq 'scaffold_project' -and -not $useV16Session) {
+    throw 'scaffold_project requires TIA Portal V16.'
+  }
+  $owned = $Headless -or ($useV16Session -and $Action -eq 'scaffold_project')
   $processes = @()
-  if ($tiaPortalType) {
-    $processes = @($tiaPortalType::GetProcesses())
+  if ($tiaPortalType -and (-not $owned -or $Action -eq 'list_projects')) {
+    try {
+      $processes = @($tiaPortalType::GetProcesses())
+    } catch {
+      if (-not ($useV16Session -and ($ProjectPath -or $Action -eq 'create_project'))) { throw }
+    }
   }
 
   if ($Action -eq 'list_projects') {
@@ -404,7 +424,33 @@ try {
     exit 0
   }
 
-  if ($processes.Count -eq 0) {
+  $portal = $null
+  $project = $null
+  if (-not $owned -and $useV16Session -and $ProjectPath -and $Action -ne 'create_project') {
+    $requestedPath = [IO.Path]::GetFullPath($ProjectPath)
+    foreach ($proc in $processes) {
+      $candidate = $null
+      try {
+        $candidate = $proc.Attach()
+        foreach ($openedProject in $candidate.Projects) {
+          if ($openedProject.Path.FullName -eq $requestedPath) {
+            $portal = $candidate
+            $project = $openedProject
+            break
+          }
+        }
+      } catch {
+        continue
+      } finally {
+        if ($candidate -and -not $portal) { $candidate.Dispose() }
+      }
+      if ($portal) { break }
+    }
+    $owned = -not $portal
+  } elseif ($useV16Session -and $processes.Count -eq 0 -and $Action -eq 'create_project') {
+    $owned = $true
+  }
+  if ($processes.Count -eq 0 -and -not $owned) {
     Write-JsonResult @{
       ok = $false
       action = $Action
@@ -414,8 +460,18 @@ try {
     exit 0
   }
 
-  $portal = $processes[0].Attach()
+  if ($owned) {
+    $modeType = $baseAsm.GetType('Siemens.Engineering.TiaPortalMode', $true)
+    $mode = [Enum]::Parse($modeType, 'WithoutUserInterface')
+    $portal = [Activator]::CreateInstance($tiaPortalType, @($mode))
+  } elseif (-not $portal) {
+    $portal = $processes[0].Attach()
+  }
   try {
+
+  if ($owned -and $ProjectPath -and $Action -notin @('create_project', 'scaffold_project')) {
+    $project = $portal.Projects.Open([IO.FileInfo]$ProjectPath)
+  }
 
   if ($Action -eq 'open_project') {
     if (-not $ProjectPath -or -not (Test-Path $ProjectPath)) {
@@ -427,7 +483,7 @@ try {
       }
       exit 0
     }
-    $opened = $portal.Projects.Open((New-Object System.IO.FileInfo($ProjectPath)))
+    $opened = if ($project) { $project } else { $portal.Projects.Open([IO.FileInfo]$ProjectPath) }
     Write-JsonResult @{
       ok = $true
       action = $Action
@@ -442,6 +498,7 @@ try {
     $dirInfo = New-Object System.IO.DirectoryInfo($(if ($OutputPath) { $OutputPath } else { Split-Path -Parent $ProjectPath }))
     $projName = if ($TargetName) { $TargetName } else { 'TiaStudioProject' }
     $created = $portal.Projects.Create($dirInfo, $projName)
+    if ($owned) { $created.Save() }
     Write-JsonResult @{
       ok = $true
       action = $Action
@@ -452,7 +509,7 @@ try {
     exit 0
   }
 
-  if ($portal.Projects.Count -eq 0) {
+  if ($Action -ne 'scaffold_project' -and $portal.Projects.Count -eq 0) {
     Write-JsonResult @{
       ok = $false
       action = $Action
@@ -462,7 +519,7 @@ try {
     exit 0
   }
 
-  $project = $portal.Projects[0]
+  if (-not $project -and $Action -ne 'scaffold_project') { $project = $portal.Projects[0] }
   $incBlocks = ($IncludeBlocks -ne 'false' -and $IncludeBlocks -ne '0')
   $incTags = ($IncludeTags -ne 'false' -and $IncludeTags -ne '0')
   $incDetails = ($IncludeDetails -eq 'true' -or $IncludeDetails -eq '1')
@@ -537,6 +594,14 @@ try {
     $devGroups = Get-SafeProp $Proj 'DeviceGroups'
     if ($devGroups) { $all += Walk-DeviceGroups -Groups $devGroups }
     return $all
+  }
+
+  function Get-AllDeviceItems {
+    param($Device)
+    foreach ($item in $Device.DeviceItems) {
+      $item
+      Get-AllDeviceItems $item
+    }
   }
 
   function Find-AllSoftwareTargets {
@@ -762,6 +827,11 @@ try {
     return $Targets.plcs[0]
   }
 
+  if ($Action -eq 'scaffold_project') {
+    . (Join-Path $PSScriptRoot 'v16-scaffold.ps1')
+    Write-JsonResult (Invoke-V16Scaffold $portal $SpecPath)
+    exit 0
+  }
   switch ($Action) {
     'get_tree' {
       $targets = Find-AllSoftwareTargets -Proj $project
@@ -1026,7 +1096,7 @@ try {
       $existing = $extGroup.ExternalSources | Where-Object { $_.Name -eq $srcName } | Select-Object -First 1
       if ($existing) { $existing.Delete() }
       $extSrc = $extGroup.ExternalSources.CreateFromFile($srcName, (Resolve-Path $SourcePath).Path)
-      $extSrc.GenerateBlocksFromSource()
+      $null = $extSrc.GenerateBlocksFromSource()
       Write-JsonResult @{
         ok = $true
         action = 'import_scl'
@@ -1054,7 +1124,7 @@ try {
         if ($t) { $impOptType = $t; break }
       }
       $overrideOpt = if ($impOptType) { [System.Enum]::Parse($impOptType, 'Override') } else { 1 }
-      $plcItem.software.BlockGroup.Blocks.Import((New-Object System.IO.FileInfo((Resolve-Path $SourcePath).Path)), $overrideOpt)
+      $null = $plcItem.software.BlockGroup.Blocks.Import((New-Object System.IO.FileInfo((Resolve-Path $SourcePath).Path)), $overrideOpt)
       Write-JsonResult @{
         ok = $true
         action = 'import_block_xml'
@@ -1189,7 +1259,7 @@ try {
         if ($t) { $impOptType = $t; break }
       }
       $overrideOpt = if ($impOptType) { [System.Enum]::Parse($impOptType, 'Override') } else { 1 }
-      $plcItem.software.TagTableGroup.TagTables.Import((New-Object System.IO.FileInfo((Resolve-Path $SourcePath).Path)), $overrideOpt)
+      $null = $plcItem.software.TagTableGroup.TagTables.Import((New-Object System.IO.FileInfo((Resolve-Path $SourcePath).Path)), $overrideOpt)
       Write-JsonResult @{ ok = $true; action = 'import_tags'; version = $target.version; projectName = [string]$project.Name; sourcePath = $SourcePath; message = '变量表 XML 已导入。' }
     }
     'import_udt' {
@@ -1209,7 +1279,7 @@ try {
         if ($t) { $impOptType = $t; break }
       }
       $overrideOpt = if ($impOptType) { [System.Enum]::Parse($impOptType, 'Override') } else { 1 }
-      $plcItem.software.TypeGroup.Types.Import((New-Object System.IO.FileInfo((Resolve-Path $SourcePath).Path)), $overrideOpt)
+      $null = $plcItem.software.TypeGroup.Types.Import((New-Object System.IO.FileInfo((Resolve-Path $SourcePath).Path)), $overrideOpt)
       Write-JsonResult @{ ok = $true; action = 'import_udt'; version = $target.version; projectName = [string]$project.Name; sourcePath = $SourcePath; message = 'UDT XML 已导入。' }
     }
     'set_profinet' {
@@ -1222,14 +1292,22 @@ try {
       }
       foreach ($dev in (Collect-AllDevicesRecursive -Proj $project)) {
         if ($devFilter -and $dev.Name -ne $devFilter) { continue }
-        foreach ($item in (Get-SafeProp $dev 'DeviceItems')) {
+        $items = if ($useV16Session) { Get-AllDeviceItems $dev } else { Get-SafeProp $dev 'DeviceItems' }
+        foreach ($item in $items) {
           if (-not $netSvcType) { continue }
           $netIf = Invoke-GenericGetService -Instance $item -ServiceType $netSvcType
           if ($netIf -and $netIf.Nodes -and $netIf.Nodes.Count -gt 0) {
+            if ($useV16Session -and [string]$netIf.InterfaceType -ne 'Ethernet') { continue }
             $node = $netIf.Nodes[0]
             if ($IpAddress) { $node.SetAttribute('Address', $IpAddress) }
             if ($SubnetMask) { $node.SetAttribute('SubnetMask', $SubnetMask) }
             if ($DeviceName) { try { $node.SetAttribute('PnDeviceName', $DeviceName) } catch {} }
+            if ($useV16Session -and (
+              ($IpAddress -and [string]$node.GetAttribute('Address') -ne $IpAddress) -or
+              ($SubnetMask -and [string]$node.GetAttribute('SubnetMask') -ne $SubnetMask)
+            )) {
+              throw 'V16 PROFINET node readback differs from the requested address or subnet mask.'
+            }
             $updated = $true
             break
           }
