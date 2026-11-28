@@ -1,12 +1,12 @@
 # 上游仓库能力与技术模式提炼清单（UPSTREAM_CAPABILITIES）
 
-本文档汇总并提炼 `upstream/` 目录下全部 12 个上游参考仓库的核心功能、协议规范、架构模式与工程边界，供 `tia-mcp-studio` 的版本探测（`@detector`）、统一网关与预检（`@gateway`）、通用桥接（`@bridge`）及后续工具链演进参考。
+本文档汇总并提炼 `upstream/` 目录下全部 14 个上游参考仓库的核心功能、协议规范、架构模式与工程边界，供 `tia-mcp-studio` 的版本探测（`@detector`）、统一网关与预检（`@gateway`）、通用桥接（`@bridge`）及后续工具链演进参考。
 
 ---
 
 ## 1. 上游仓库清单与拉取状态
 
-`upstream/` 共包含 12 个参考基线仓库，均已清理各自内部的嵌套 `.git` 目录：
+`upstream/` 共包含 14 个参考基线仓库，均已清理各自内部的嵌套 `.git` 目录：
 
 | 仓库目录 | 上游来源 / 定位 | 状态 | 核心技术栈 | 许可证 |
 |---|---|---|---|---|
@@ -14,10 +14,12 @@
 | `upstream/totally-integrated-claude` | `Czarnak/totally-integrated-claude`（Agent Skill 路由框架） | 已拉取（已删 `.git`） | Skills / PowerShell / C# / Python | MIT |
 | `upstream/tia-openness` | `renanlido/tia-openness`（PLCWare HTTP 桥接与文档中心） | 已拉取（已删 `.git`） | HTTP/JSON `serve` + Node MCP 客户端 | 引擎专有 / MCP 客户端 MIT |
 | `upstream/SimaticML` | `caprican/SimaticML`（SimaticML XML 模型与 XSD） | 已拉取（已删 `.git`） | C# / XSD / XML 序列化 | 开源 |
-| `upstream/OpennessProfinetEditor` | `SiemensIndustryPL/OpennessProfinetEditor`（V15.1/V16 PROFINET 批量编辑器） | v3.1 新拉取（已删 `.git`） | C# WinForms / Openness V16 | 开源 |
-| `upstream/tia_auto_save` | `ajbrickhouse/tia_auto_save`（Python + pythonnet 自动保存守护） | v3.1 新拉取（已删 `.git`） | Python / `pythonnet` (`clr`) / `schedule` | 开源 |
-| `upstream/tia-portal-openness-ai` | `huahaizo/tia-portal-openness-ai`（V15–V21 探测与延迟解析脚手架） | v3.1 新拉取（已删 `.git`） | PowerShell / C# / Skill | 开源 |
-| `upstream/tia-portal-openness-unified-library` | `tia-portal-applications/tia-portal-openness-unified-library`（统一连接器封装） | v3.1 新拉取（已删 `.git`） | C# (`UnifiedOpennessConnector`) | 开源 |
+| `upstream/OpennessProfinetEditor` | `SiemensIndustryPL/OpennessProfinetEditor`（V15.1/V16 PROFINET 批量编辑器） | v3.1 已拉取（已删 `.git`） | C# WinForms / Openness V16 | 开源 |
+| `upstream/tia_auto_save` | `ajbrickhouse/tia_auto_save`（Python + pythonnet 自动保存守护） | v3.1 已拉取（已删 `.git`） | Python / `pythonnet` (`clr`) / `schedule` | 开源 |
+| `upstream/tia-portal-openness-ai` | `huahaizo/tia-portal-openness-ai`（V15–V21 探测与延迟解析脚手架） | v3.1 已拉取（已删 `.git`） | PowerShell / C# / Skill | 开源 |
+| `upstream/tia-portal-openness-unified-library` | `tia-portal-applications/tia-portal-openness-unified-library`（统一连接器封装） | v3.1 已拉取（已删 `.git`） | C# (`UnifiedOpennessConnector`) | 开源 |
+| `upstream/tia-linter` | `Thomas-Schlangen/tia-linter`（PLC 项目静态质量检查器） | v3.2 新拉取（已删 `.git`） | Python / Pydantic v2 / `pythonnet` / YAML | GPL-3.0 |
+| `upstream/tia-openness-api-client` | `Repsay/tia-openness-api-client`（Python Openness 客户端与 `.pyi` 类型存根） | v3.2 新拉取（已删 `.git`） | Python 3.11 / `Siemens.Engineering` Typings | MIT |
 | `upstream/tia-portal-mcp` | `Czarnak/tia-portal-mcp`（高安全标准 V21 MCP Server） | 已有基线 | C# (.NET 10 + net48 Worker) | MIT |
 | `upstream/tiaportal-mcp` | `tiaportal-mcp`（Git 风格 `tia` 工作流与 S7DCL） | 已有基线 | C# / Openness V21 / VCI / S7DCL | 开源 |
 | `upstream/tiaopen-mcp` | `eponce00/tiaopen-mcp`（轻量 Node + PowerShell MCP） | 已有基线 | Node.js + Zod + PowerShell | MIT |
@@ -172,3 +174,50 @@
    - **标准五步法**：`Main` 仅解析基础类型（字符串/布尔/路径）→ 注册 `AppDomain.CurrentDomain.AssemblyResolve` → 从选定 `PublicAPI` 显式预加载 `Siemens.Engineering.dll` → 通过反射或独立延迟方法调用 Runner → 仅在 Runner 内部引用 Siemens 类型。
 3. **执行纪律与回读验证**：
    - 严禁仅凭进程退出码 `0` 或文件时间戳判定 Openness 修改成功；硬件创建或关键写入后必须通过只读查询或重开工程回读验证对象存在。
+
+---
+
+## 5. v3.2 生态扩展精华（`CrossReferenceService`、`Compressed` 归档与 PLC Linter 规则）
+
+### 5.1 `CrossReferenceService` 查询约束与大工程内存控制（`tia-linter`）
+
+来自 `tia-linter/src/tia_linter/checks/_tia_helpers.py` 与 `config/default.yaml`：
+
+1. **服务挂载粒度（核心限制）**：
+   - `GetService[CrossReferenceService]()` **不能在 `PlcSoftware` 整体上调用**，仅支持单个 STEP-7 工程对象：`OB`、`FB`、`FC`、`DB`（全局 DB / 实例 DB / 数组 DB）、`PLC Tag`、`PLC System Constant`、`PLC UDT`。
+   - **Interface Member 特殊处理**：DB/FB/FC 内部接口成员不能直接调用 `GetService[CrossReferenceService]()`，而是作为文本子节点（`UnderlyingObject == null`）出现在所属块 `SourceObject.Children` 下，需通过名称匹配检索。
+2. **调用与过滤范式**：
+   - 通过 `service.GetCrossReferences(CrossReferenceFilter.AllObjects)`（或指定过滤枚举）获取 `result.Sources`，提取首项 `SourceObject` 后遍历其引用位置。
+   - **安全/误报防护**：若 `GetService` 异常或返回 `null`，必须显式记录不可用状态，严禁将其等同于“无引用（Dead Code）”。
+3. **500,000 句柄上限与 GC/重连防护**：
+   - Openness 单会话对活跃 .NET 对象句柄存在硬上限（实测约 `500,000`，超出抛出 `EngineeringOutOfMemoryException`）。
+   - 大工程遍历 `CrossReferenceService` 或批量导出 XML 时，需配合 **LRU 缓存**（如 `xml_cache_max_size: 500`、`xref_cache_max_size: 1000`）、周期性强制 `.NET GC.Collect()`（`gc_interval: 200`）以及按权重触发会话重连。
+
+### 5.2 `ProjectArchivationMode::Compressed` 归档条件与 API 签名（`tia-openness-api-client`）
+
+来自 `tia-openness-api-client/typings/Siemens/Engineering/__init__.pyi`：
+
+1. **标准方法签名**：
+   - `Project.Archive(DirectoryInfo targetDirectory, string targetName, ProjectArchivationMode archivationMode)`
+2. **`ProjectArchivationMode` 枚举值**：
+   - `None (0)`：不归档
+   - `Compressed (1)`：生成 `.zapXX` 压缩归档包（推荐用于工程备份与交付）
+   - `DiscardRestorableData (2)`：丢弃可恢复数据
+   - `DiscardRestorableDataAndCompressed (3)`：丢弃可恢复数据并压缩
+3. **实机归档前置条件**：
+   - 归档前建议先执行 `project.Save()` 确保内存修改已落盘；
+   - `targetDirectory` 必须指向**当前工程目录之外的独立目录**（避免“项目目录已存在，无法保存”或自锁冲突），且 `targetName` 应使用带时间戳的唯一文件名（`.zap<version>`）。
+
+### 5.3 PLC Linter 静态检查规则体系（`tia-linter`）
+
+来自 `tia-linter/config/default.yaml`（7 大类共 39 项可配置规则，支持 `warning` / `error` 分级与目录/块级白名单）：
+
+| 类别 | 典型检查项 | 关键实现细节与阈值 |
+|---|---|---|
+| **1. 注释与文档（1–4）** | 变量/UDT/FB 成员注释、块头描述（`min_laenge: 20`）、网络标题/描述（`max_zeichen: 80`）、变更历史 | FB 的 `Interface.Members` 直接导航为空，须通过 `Block.Export()` 导出 SimaticML XML 解析 |
+| **2. 命名规范（5–9）** | 全局/实例 DB 前缀（`^DB_[A-Za-z]`）、I/Q Tag 前缀（`^I_` / `^Q_`）、FB/FC 前缀、全大写常量、禁用 `TEST_`/`DEBUG_` 前缀 | 区分全局 DB 与自动生成的实例 DB 命名规则 |
+| **3. 程序结构（10–16）** | 空网络检测（支持 `#` 章节标题白名单）、未使用变量/块（Dead Code）、输入未读/被写（`error`）、输出多处写入（`error`）、过时 STL/AWL、混用语言（默认豁免 FUP+SCL）、单网络最大元素数（`50`）或 SCL 行数（`50`） | 重度依赖 `CrossReferenceService` 与 SimaticML XML `SW.Blocks.CompileUnit` 解析 |
+| **4. 硬件与安全（17–18c）** | I/O Tag 对应硬件模块存在性（需剔除 `Rack_0`、ET200SP 位置 `127` 总线适配器及末位服务器模块）、CPU 固件记录、F-CPU Safety 离线密码、通信证书剩余有效期（`min_restlaufzeit_monate: 6`） | 规避 `device_item.Parent` 仅返回 `IEngineeringObject` 的限制 |
+| **5. 工程元数据（19–21）** | 必填英文属性（`Author`、`Version` 等）、最大激活语言数（`max: 2`）、编译错误/警告检查（`ICompilable` + 递归展平 `Messages` 叶子节点） | 编译检查宜置于独立隔离会话末尾执行 |
+| **6. 库与类型（22–23）** | 过期库类型（`UpdateCheckMode`）、孤立实例 DB（源 FB 已缺失） | 兼容 V21 嵌套 `UpdateCheckResultMessage` |
+| **7. 西门子 Styleguide（24–33）** | 注释语言一致性、外部直接读写 FB `Static` 变量（`static_zugriff_extern`）、`VAR_OUTPUT` 多处赋值、重复 `STRUCT` 未抽提为 UDT、OB1 逻辑网络数（`max: 5`）、Know-how 保护/写保护须在块头文档化、非优化块检测（`MemoryLayout`）、根目录块数上限（`20`） | `MemoryLayout` 替代了早期的 `IsOptimizedBlockAccess` 属性 |

@@ -377,6 +377,18 @@ test('TIA MCP Studio v3.0 全量端到端集成测试（Electron + Agent + Bridg
     const openProjRes = await bridge.listOpenProjects('21');
     assert.equal(openProjRes.ok, true, `listOpenProjects 不应崩溃: ${openProjRes.error || ''}`);
 
+    // 回归验证 v3.2：打包态 resources/manifest、templates 与 openness-runner.ps1 均已就绪
+    const unpackedResDir = path.join(STUDIO_ROOT, 'dist', 'release', 'win-unpacked', 'resources');
+    assert.equal(fs.existsSync(path.join(unpackedResDir, 'manifest', 'tools-list.json')), true);
+    assert.equal(fs.existsSync(path.join(unpackedResDir, 'templates')), true);
+    const runnerPs1 = path.join(unpackedResDir, 'bridge', 'openness-runner.ps1');
+    assert.equal(fs.existsSync(runnerPs1), true);
+    assert.match(fs.readFileSync(runnerPs1, 'utf8'), /CrossReferenceService/);
+
+    // 回归验证 v3.2：模拟打包态仅传 resourceRoot 调用 searchTools 与 listBlueprintTemplates
+    const packagedTools = searchTools({ query: 'block', version: 16, studioRoot: tempDir, resourceRoot: unpackedResDir });
+    assert.ok(packagedTools.total > 0, '打包态下 searchTools(block, v16) 应命中工具');
+
     execFileSync(process.execPath, ['--check', path.join(STUDIO_ROOT, 'src', 'shared', 'runtimePaths.js')], {
       stdio: 'pipe'
     });

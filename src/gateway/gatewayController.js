@@ -23,12 +23,62 @@ import { WorkerManager } from './workerManager.js';
 import { previewClientConfig, syncClientConfig } from './clientSync.js';
 import { createSnapshotManager } from './snapshotManager.js';
 import { createAuditLogger } from './auditLogger.js';
-import { loadToolCatalog, searchTools as searchToolCatalog } from './toolCatalog.js';
+import {
+  getBridgeAlternative,
+  loadToolCatalog,
+  searchTools as searchToolCatalog,
+} from './toolCatalog.js';
 import { validateProfinetPlan } from './profinetPlanner.js';
 import { createAutoSaveGuard } from './autoSaveGuard.js';
+import { resolveStudioPaths } from '../shared/runtimePaths.js';
 
 const MAX_LOG_BUFFER = 500;
 const APPROVAL_TTL_MS = 30 * 60 * 1000;
+
+/** 网关本地内置工具（全版本通用，不依赖特定博途 MCP Worker） */
+const LOCAL_GATEWAY_TOOLS = new Set([
+  'preflight_scl',
+  'preflightscl',
+  'preflight_source',
+  'preflightsource',
+  'gateway_status',
+  'tia_profinet_validate',
+  'tia_autosave_control',
+  'findtools',
+  'find_tools',
+]);
+
+/** bridge_* 工具名到 Universal Openness Bridge 24 项标准动作的精确映射 */
+const BRIDGE_TOOL_ACTION_MAP = Object.freeze({
+  bridge_probe_openness: 'probe',
+  bridge_probe: 'probe',
+  bridge_list_projects: 'list_projects',
+  bridge_open_project: 'open_project',
+  bridge_create_project: 'create_project',
+  bridge_save_project: 'save',
+  bridge_save: 'save',
+  bridge_archive_project: 'archive_project',
+  bridge_get_project_tree: 'get_tree',
+  bridge_get_tree: 'get_tree',
+  bridge_export_block: 'export_block',
+  bridge_import_block_xml: 'import_block_xml',
+  bridge_import_scl: 'import_scl',
+  bridge_export_tags: 'export_tags',
+  bridge_import_tags: 'import_tags',
+  bridge_export_udt: 'export_udt',
+  bridge_import_udt: 'import_udt',
+  bridge_list_hardware: 'list_hardware',
+  bridge_set_profinet: 'set_profinet',
+  bridge_get_cross_references: 'get_cross_references',
+  bridge_export_hmi: 'export_hmi',
+  bridge_compile_project: 'compile',
+  bridge_compile: 'compile',
+  bridge_delete_device: 'delete_device',
+  bridge_delete_block: 'delete_block',
+  bridge_delete_tag_table: 'delete_tag_table',
+  bridge_delete_tag: 'delete_tag',
+  bridge_delete_udt: 'delete_udt',
+});
 
 function mapApprovalRiskLevel(toolName, rawRiskLevel) {
   if (rawRiskLevel === 'read') return 'low';
@@ -160,6 +210,64 @@ export function createGatewayController({
     probeResult: null,
     lastMessage: '尚未启动预热实例。',
   };
+  let cachedDetectedVersion = null;
+  let cachedDetectedAt = 0;
+  const DETECT_CACHE_TTL_MS = 15000;
+
+  async function resolveActiveVersion(forceRefresh = false) {
+    const now = Date.now();
+    if (!forceRefresh && cachedDetectedVersion !== null && now - cachedDetectedAt < DETECT_CACHE_TTL_MS) {
+      return cachedDetectedVersion;
+    }
+    if (detector && typeof detector.scanEnvironment === 'function') {
+      try {
+        const envScan = await detector.scanEnvironment();
+        const runningVer = (envScan?.runningProcesses || []).find((p) =>
+          Number.isFinite(p?.inferredVersion),
+        )?.inferredVersion;
+        const installedVers = (envScan?.installations || [])
+          .map((item) => item.majorVersion)
+          .filter((v) => Number.isFinite(v))
+          .sort((a, b) => b - a);
+        const picked =
+          runningVer ??
+          (installedVers.includes(config.preferredVersion)
+            ? config.preferredVersion
+            : installedVers[0] ?? null);
+        if (Number.isFinite(picked)) {
+          cachedDetectedVersion = Number(picked);
+          cachedDetectedAt = now;
+          return cachedDetectedVersion;
+        }
+      } catch {
+        // 探测失败时回退到配置首选版本
+      }
+    }
+    return Number(config.preferredVersion) || 21;
+  }
+
+  function getCachedActiveVersion() {
+    if (cachedDetectedVersion !== null) {
+      return cachedDetectedVersion;
+    }
+    return Number(config.preferredVersion) || 21;
+  }
+
+  function inferTargetVersion({ projectPath, args = {}, fallbackVersion }) {
+    const targetProject = projectPath || args?.projectPath || args?.project || '';
+    const apMatch = typeof targetProject === 'string' ? /\.ap(\d{2})$/i.exec(targetProject.trim()) : null;
+    if (apMatch) {
+      return Number(apMatch[1]);
+    }
+    if (args?.version !== undefined && args?.version !== null && String(args.version).trim() !== '') {
+      const parsed = Number(String(args.version).replace(/^v/i, ''));
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+    return Number(fallbackVersion ?? getCachedActiveVersion() ?? config.preferredVersion ?? 21);
+  }
+
   const workerManager = new WorkerManager({
     studioRoot,
     requestTimeoutMs: config.requestTimeoutMs,
@@ -245,9 +353,13 @@ export function createGatewayController({
     const pendingApprovals = Array.from(approvals.values()).filter(
       (item) => item.status === APPROVAL_STATUS.PENDING,
     );
+    const activeVersion = getCachedActiveVersion();
+    const activeEngine = activeVersion < 20 ? 'universal-bridge' : 'openness-mcp-v21';
     return {
       accessMode: config.accessMode,
       preferredVersion: config.preferredVersion,
+      activeVersion,
+      activeEngine,
       toolProfile: config.toolProfile,
       preflightEnabled: config.preflightEnabled,
       preflightSclEnabled: config.preflightEnabled,
@@ -388,6 +500,14 @@ export function createGatewayController({
 
   async function startWorker(options = {}) {
     const route = await resolveRoute(options);
+    if (route?.engineType === 'universal-bridge' && !options.executablePath) {
+      const ver = route.matchedVersion || getCachedActiveVersion();
+      const err = new Error(
+        `当前目标版本为 TIA Portal V${ver}，应使用原生 Universal Openness Bridge（24 项动作），禁止启动或混用 V21 Openness MCP Worker。`,
+      );
+      err.code = ERROR_CODES.VERSION_MISMATCH;
+      throw err;
+    }
     return workerManager.start({ ...route, ...options });
   }
 
@@ -464,59 +584,70 @@ export function createGatewayController({
       return autoSaveGuard.getStatus();
     }
 
-    // 推断目标版本，判断 V16–V20 是否自动降级路由到 Universal Openness Bridge
-    const apMatch = typeof targetProject === 'string' ? /\.ap(\d{2})$/i.exec(targetProject.trim()) : null;
-    const targetVersion = apMatch
-      ? Number(apMatch[1])
-      : Number(args?.version || config.preferredVersion || 21);
-    const shouldUseBridge =
-      bridge &&
-      (lower.startsWith('bridge_') || (Number.isFinite(targetVersion) && targetVersion >= 16 && targetVersion <= 20));
+    // 严格版本隔离路由：仅 bridge_* 工具走 Universal Openness Bridge，绝不把 V20/V21 MCP 工具隐式混入 V16 Bridge
+    const targetVersion = inferTargetVersion({
+      projectPath: targetProject,
+      args,
+      fallbackVersion: await resolveActiveVersion(),
+    });
+    const isBridgeTool = lower.startsWith('bridge_') || Object.prototype.hasOwnProperty.call(BRIDGE_TOOL_ACTION_MAP, lower);
 
     const runner = async () => {
-      if (shouldUseBridge) {
-        const versionStr = String(targetVersion || 21);
-        if (lower === 'bridge_probe_openness' && typeof bridge.probeOpenness === 'function') {
-          return bridge.probeOpenness(versionStr);
+      if (isBridgeTool) {
+        if (!bridge) {
+          const err = new Error('Universal Openness Bridge 未初始化，无法执行 Bridge 动作。');
+          err.code = ERROR_CODES.WORKER_NOT_RUNNING;
+          throw err;
         }
-        if ((lower === 'bridge_list_projects' || lower === 'listprojects') && typeof bridge.listOpenProjects === 'function') {
-          return bridge.listOpenProjects(versionStr);
-        }
-        if ((lower === 'bridge_get_project_tree' || lower === 'getprojecttree' || lower === 'browse_project_tree') && typeof bridge.getProjectTree === 'function') {
-          return bridge.getProjectTree({ version: versionStr, projectPath: targetProject, ...args });
-        }
-        if ((lower === 'bridge_export_block' || lower === 'exportblock') && typeof bridge.exportBlock === 'function') {
-          return bridge.exportBlock({ version: versionStr, projectPath: targetProject, ...args });
-        }
-        if ((lower === 'bridge_import_scl' || lower === 'importscl') && typeof bridge.importScl === 'function') {
-          return bridge.importScl({ version: versionStr, projectPath: targetProject, ...args });
-        }
-        if ((lower === 'bridge_compile_project' || lower.startsWith('compile')) && typeof bridge.compileProject === 'function') {
-          return bridge.compileProject({ version: versionStr, projectPath: targetProject, ...args });
-        }
-        if ((lower === 'bridge_save_project' || lower === 'saveproject' || lower === 'save_project') && typeof bridge.saveProject === 'function') {
-          return bridge.saveProject({ version: versionStr, projectPath: targetProject, ...args });
-        }
-        if ((lower === 'bootstrap' || lower === 'doctor') && typeof bridge.probeOpenness === 'function') {
-          return bridge.probeOpenness(versionStr);
-        }
-        if (lower === 'findtools' || lower === 'find_tools') {
-          return searchToolCatalog({
-            studioRoot,
-            resourceRoot: effectiveResourceRoot,
-            query: args?.query || '',
-            version: versionStr,
-          });
-        }
+        const versionStr = String(targetVersion || 16);
+        const mappedAction = BRIDGE_TOOL_ACTION_MAP[lower] || (lower.startsWith('bridge_') ? lower.slice('bridge_'.length) : lower);
+        const payload = {
+          ...args,
+          version: versionStr,
+          ...(targetProject ? { projectPath: targetProject } : {}),
+        };
         if (typeof bridge.runAction === 'function') {
-          const actionName = lower.startsWith('bridge_') ? lower.slice('bridge_'.length) : lower;
-          return bridge.runAction(actionName, { version: versionStr, projectPath: targetProject, ...args });
+          return bridge.runAction(mappedAction, payload);
         }
+        if (mappedAction === 'probe' && typeof bridge.probeOpenness === 'function') {
+          return bridge.probeOpenness(versionStr, payload);
+        }
+        if (mappedAction === 'get_tree' && typeof bridge.getProjectTree === 'function') {
+          return bridge.getProjectTree(payload);
+        }
+        if (mappedAction === 'list_projects' && typeof bridge.listOpenProjects === 'function') {
+          return bridge.listOpenProjects(versionStr, payload);
+        }
+        const err = new Error(`Universal Openness Bridge 缺少动作执行器：${mappedAction}`);
+        err.code = ERROR_CODES.WORKER_NOT_RUNNING;
+        throw err;
+      }
+
+      if (Number.isFinite(targetVersion) && targetVersion < 20) {
+        const alt = getBridgeAlternative(decision.effectiveToolName || toolName);
+        const altHint = alt
+          ? `请改用 V${targetVersion} 原生 Universal Openness Bridge 工具 '${alt.bridgeTool}'（或 tia_v16_bridge_action 的 action='${alt.action}'）。`
+          : `请改用 V${targetVersion} 原生 Universal Openness Bridge 工具（bridge_* / tia_v16_bridge_action）。`;
+        const err = new Error(
+          `【版本隔离拦截】当前目标博途版本为 V${targetVersion}，禁止调用 V20+ Openness MCP 工具 '${decision.effectiveToolName || toolName}'，严禁跨版本混用 MCP。${altHint}`,
+        );
+        err.code = ERROR_CODES.VERSION_MISMATCH;
+        err.recommendedBridgeTool = alt?.bridgeTool || null;
+        err.recommendedBridgeAction = alt?.action || null;
+        throw err;
       }
 
       if (workerManager.state !== WORKER_STATES.RUNNING) {
-        const err = new Error(`Worker 当前未运行（状态：${workerManager.state}），请先启动 Worker。`);
+        const err = new Error(`Worker 当前未运行（状态：${workerManager.state}），请先启动对应版本的 Worker。`);
         err.code = ERROR_CODES.WORKER_NOT_RUNNING;
+        throw err;
+      }
+      const workerVersion = Number(workerManager.route?.matchedVersion);
+      if (Number.isFinite(workerVersion) && Number.isFinite(targetVersion) && workerVersion !== targetVersion) {
+        const err = new Error(
+          `【版本隔离拦截】当前运行的 MCP Worker 版本为 V${workerVersion}，与目标工程/请求版本 V${targetVersion} 不一致，禁止跨版本混用 MCP Worker。`,
+        );
+        err.code = ERROR_CODES.VERSION_MISMATCH;
         throw err;
       }
       return workerManager.callTool(toolName, args, {
@@ -573,6 +704,47 @@ export function createGatewayController({
         reason: decision.reason,
         decision,
       };
+    }
+
+    // 1.5) 严格版本隔离闸门：禁止不同博途版本混用 MCP 工具（如在 V16 环境下调用 minVersion>=20 的 DeleteDevice 等）
+    const effectiveLower = String(decision.effectiveToolName || toolName || '').toLowerCase();
+    const isLocalOrBridge =
+      LOCAL_GATEWAY_TOOLS.has(effectiveLower) ||
+      effectiveLower.startsWith('bridge_') ||
+      Object.prototype.hasOwnProperty.call(BRIDGE_TOOL_ACTION_MAP, effectiveLower);
+    if (!isLocalOrBridge) {
+      const resolvedActiveVer = await resolveActiveVersion();
+      const targetVersion = inferTargetVersion({
+        projectPath,
+        args,
+        fallbackVersion: resolvedActiveVer,
+      });
+      if (Number.isFinite(targetVersion) && targetVersion < 20) {
+        const alt = getBridgeAlternative(decision.effectiveToolName || toolName);
+        const altHint = alt
+          ? `请改用 V${targetVersion} 原生 Universal Openness Bridge 工具 '${alt.bridgeTool}'（或 tia_v16_bridge_action 的 action='${alt.action}'）。`
+          : `请改用 V${targetVersion} 原生 Universal Openness Bridge 工具（bridge_* / tia_v16_bridge_action）。`;
+        const reason = `【版本隔离拦截】当前目标博途版本为 V${targetVersion}，禁止调用 V20+ Openness MCP 工具 '${decision.effectiveToolName || toolName}'，严禁跨版本混用 MCP。${altHint}`;
+        stats.blockedInvocations += 1;
+        appendLog('warn', 'version', reason, {
+          toolName,
+          effectiveToolName: decision.effectiveToolName,
+          targetVersion,
+          recommendedBridgeTool: alt?.bridgeTool || null,
+          recommendedBridgeAction: alt?.action || null,
+        });
+        return {
+          ok: false,
+          blocked: true,
+          pendingApproval: false,
+          code: ERROR_CODES.VERSION_MISMATCH,
+          reason,
+          targetVersion,
+          recommendedBridgeTool: alt?.bridgeTool || null,
+          recommendedBridgeAction: alt?.action || null,
+          decision,
+        };
+      }
     }
 
     // 2) SCL 强制预检（read-write 模式下若触发 requiresPreflight 且未显式跳过）
@@ -833,9 +1005,14 @@ export function createGatewayController({
   }
 
   function listBlueprintTemplates() {
+    const resolvedPaths = resolveStudioPaths({
+      studioRoot,
+      resourceRoot: effectiveResourceRoot,
+    });
     const candidates = [
-      path.resolve(effectiveResourceRoot, 'upstream', 'TIA_Portal_Openness_MCP', 'templates'),
-      path.resolve(studioRoot, 'resources', 'upstream', 'TIA_Portal_Openness_MCP', 'templates'),
+      resolvedPaths.templatesDir,
+      path.resolve(effectiveResourceRoot, 'templates'),
+      path.resolve(studioRoot, 'resources', 'templates'),
       path.resolve(studioRoot, 'upstream', 'TIA_Portal_Openness_MCP', 'templates'),
     ];
     const templatesRoot = candidates.find((p) => fs.existsSync(p));
@@ -1048,7 +1225,20 @@ export function createGatewayController({
     validateProfinet,
     applyProfinetPlan,
     loadToolCatalog: () => loadToolCatalog(studioRoot, effectiveResourceRoot),
-    searchTools: (opts) => searchToolCatalog({ studioRoot, resourceRoot: effectiveResourceRoot, ...(opts || {}) }),
+    resolveActiveVersion,
+    searchTools: (opts = {}) => {
+      const effectiveOpts = { ...(opts || {}) };
+      if (
+        !effectiveOpts.includeAllVersions &&
+        (effectiveOpts.version === undefined || effectiveOpts.version === null || effectiveOpts.version === '')
+      ) {
+        const cachedVer = getCachedActiveVersion();
+        if (Number.isFinite(cachedVer) && cachedVer < 20) {
+          effectiveOpts.version = cachedVer;
+        }
+      }
+      return searchToolCatalog({ studioRoot, resourceRoot: effectiveResourceRoot, ...effectiveOpts });
+    },
     writeLock,
     workerManager,
     autoSaveGuard,

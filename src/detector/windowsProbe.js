@@ -58,8 +58,12 @@ $result = [ordered]@{
   userGroups = @()
 }
 
-$opennessRoot = 'HKLM:\\SOFTWARE\\Siemens\\Automation\\Openness'
-if (Test-Path $opennessRoot) {
+$opennessRoots = @(
+  'HKLM:\\SOFTWARE\\Siemens\\Automation\\Openness',
+  'HKLM:\\SOFTWARE\\WOW6432Node\\Siemens\\Automation\\Openness'
+)
+foreach ($opennessRoot in $opennessRoots) {
+  if (-not (Test-Path $opennessRoot)) { continue }
   Get-ChildItem $opennessRoot | ForEach-Object {
     $verKey = $_
     $verName = $verKey.PSChildName
@@ -91,6 +95,14 @@ if (Test-Path $opennessRoot) {
           if (-not $dllPath) {
             $dllPath = [string]($props.'Siemens.Engineering')
           }
+          if (-not $dllPath -and $props) {
+            foreach ($p in $props.PSObject.Properties) {
+              if ($p.Value -is [string] -and $p.Value -match 'Siemens\\.Engineering.*\\.dll$') {
+                $dllPath = [string]$p.Value
+                break
+              }
+            }
+          }
           $asmVerValue = if ($props.AssemblyVersion) { [string]$props.AssemblyVersion } else { [string]$asmVer }
           $result.opennessEntries += [ordered]@{
             registryVersion = $verName
@@ -104,11 +116,15 @@ if (Test-Path $opennessRoot) {
   }
 }
 
-$appsRoot = 'HKLM:\\SOFTWARE\\Siemens\\Automation\\InstalledApps'
-if (Test-Path $appsRoot) {
+$appsRoots = @(
+  'HKLM:\\SOFTWARE\\Siemens\\Automation\\InstalledApps',
+  'HKLM:\\SOFTWARE\\WOW6432Node\\Siemens\\Automation\\InstalledApps'
+)
+foreach ($appsRoot in $appsRoots) {
+  if (-not (Test-Path $appsRoot)) { continue }
   Get-ChildItem $appsRoot | ForEach-Object {
     $props = Get-ItemProperty $_.PSPath
-    $instPath = if ($props.Path) { [string]$props.Path } elseif ($props.InstallPath) { [string]$props.InstallPath } else { '' }
+    $instPath = if ($props.Path) { [string]$props.Path } elseif ($props.INSTALLPATH) { [string]$props.INSTALLPATH } elseif ($props.InstallPath) { [string]$props.InstallPath } elseif ($props.InstallDir) { [string]$props.InstallDir } else { '' }
     $dispName = if ($props.Name) { [string]$props.Name } elseif ($props.DisplayName) { [string]$props.DisplayName } else { '' }
     $result.installedApps += [ordered]@{
       keyName = $_.PSChildName
@@ -124,11 +140,24 @@ if (Test-Path $swRoot) {
   Get-ChildItem $swRoot | ForEach-Object {
     $swKey = $_
     $subNames = @()
+    $swInstallPath = ''
+    $swProps = Get-ItemProperty $swKey.PSPath -ErrorAction SilentlyContinue
+    if ($swProps) {
+      $swInstallPath = if ($swProps.Path) { [string]$swProps.Path } elseif ($swProps.INSTALLPATH) { [string]$swProps.INSTALLPATH } elseif ($swProps.InstallPath) { [string]$swProps.InstallPath } else { '' }
+    }
     Get-ChildItem $swKey.PSPath | ForEach-Object {
       $subNames += $_.PSChildName
+      if (-not $swInstallPath) {
+        $subProps = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+        if ($subProps) {
+          $cand = if ($subProps.Path) { [string]$subProps.Path } elseif ($subProps.INSTALLPATH) { [string]$subProps.INSTALLPATH } elseif ($subProps.InstallPath) { [string]$subProps.InstallPath } else { '' }
+          if ($cand) { $swInstallPath = $cand }
+        }
+      }
     }
     $result.installedSw += [ordered]@{
       keyName = $swKey.PSChildName
+      installPath = $swInstallPath
       subKeys = $subNames
     }
   }

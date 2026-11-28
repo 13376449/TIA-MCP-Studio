@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Tests / Tooling
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# IDE
+.vscode/
+.idea/
+
+# Projekt-spezifisch
+config.yaml
+config/project_settings.yaml
+settings.json
+output/
+*.log
+*.pdf
+docs/pdf-export-linux-prompt.md
+doku_etc/
+docs/AnhangC.md

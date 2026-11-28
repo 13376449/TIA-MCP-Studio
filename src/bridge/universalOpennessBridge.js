@@ -1,12 +1,15 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { resolveStudioPaths } from '../shared/runtimePaths.js';
+import { analyzeBlockSource } from './blockAnalyzer.js';
 
 const execFileAsync = promisify(execFile);
 
 /**
- * 支持的 19 个 V16-V21 Universal Openness Bridge 标准动作清单
+ * 支持的 24 个 V16-V21 Universal Openness Bridge 标准动作清单
  */
 export const BRIDGE_ACTIONS = [
   'probe',
@@ -27,8 +30,44 @@ export const BRIDGE_ACTIONS = [
   'set_profinet',
   'get_cross_references',
   'export_hmi',
-  'compile'
+  'compile',
+  'delete_device',
+  'delete_block',
+  'delete_tag_table',
+  'delete_tag',
+  'delete_udt'
 ];
+
+const CONTENT_IMPORT_ACTIONS = new Set([
+  'import_scl',
+  'import_block_xml',
+  'import_tags',
+  'import_udt'
+]);
+
+/**
+ * 将内存中的 SCL/XML 源码补齐 UTF-8 BOM 后落盘到临时目录供 Openness 导入
+ * @param {string} action
+ * @param {string} rawContent
+ * @param {object} [params]
+ * @returns {string}
+ */
+function materializeImportContent(action, rawContent, params = {}) {
+  const importDir = path.join(os.tmpdir(), 'tia-mcp-studio-imports');
+  fs.mkdirSync(importDir, { recursive: true });
+
+  const baseName = String(params.blockName || params.targetName || action || 'import')
+    .replace(/[^A-Za-z0-9_\u4e00-\u9fa5-]/g, '_')
+    .slice(0, 48) || 'import';
+  const ext = action === 'import_scl' ? 'scl' : 'xml';
+  const fileName = `${baseName}_${Date.now()}.${ext}`;
+  const filePath = path.join(importDir, fileName);
+
+  const text = String(rawContent);
+  const withBom = text.startsWith('\uFEFF') ? text : `\uFEFF${text}`;
+  fs.writeFileSync(filePath, withBom, 'utf8');
+  return filePath;
+}
 
 /**
  * 创建全版本自适应 Universal Openness Bridge
@@ -80,7 +119,24 @@ export function createUniversalBridge(options = {}) {
       };
     }
 
+    const effectiveParams = { ...params };
+    let generatedSourcePath = '';
+
+    // 针对导入动作：若传入内存 content/sclContent/xmlContent 且未提供有效磁盘 sourcePath，自动补 UTF-8 BOM 落盘
+    if (CONTENT_IMPORT_ACTIONS.has(action)) {
+      const hasValidDiskPath = Boolean(
+        effectiveParams.sourcePath && fs.existsSync(String(effectiveParams.sourcePath))
+      );
+      const inlineContent =
+        effectiveParams.content ?? effectiveParams.sclContent ?? effectiveParams.xmlContent;
+      if (!hasValidDiskPath && typeof inlineContent === 'string' && inlineContent.trim()) {
+        generatedSourcePath = materializeImportContent(action, inlineContent, effectiveParams);
+        effectiveParams.sourcePath = generatedSourcePath;
+      }
+    }
+
     const args = [
+      '-STA',
       '-NoProfile',
       '-NonInteractive',
       '-ExecutionPolicy',
@@ -101,13 +157,31 @@ export function createUniversalBridge(options = {}) {
       ['targetName', '-TargetName'],
       ['ipAddress', '-IpAddress'],
       ['subnetMask', '-SubnetMask'],
-      ['deviceName', '-DeviceName']
+      ['deviceName', '-DeviceName'],
+      ['plcName', '-PlcName']
     ];
 
     for (const [key, flag] of optionalFlags) {
-      if (params[key] !== undefined && params[key] !== null && String(params[key]) !== '') {
-        args.push(flag, String(params[key]));
+      if (
+        effectiveParams[key] !== undefined &&
+        effectiveParams[key] !== null &&
+        String(effectiveParams[key]) !== ''
+      ) {
+        args.push(flag, String(effectiveParams[key]));
       }
+    }
+
+    if (effectiveParams.includeBlocks !== undefined) {
+      args.push('-IncludeBlocks', effectiveParams.includeBlocks ? 'true' : 'false');
+    }
+    if (effectiveParams.includeTags !== undefined) {
+      args.push('-IncludeTags', effectiveParams.includeTags ? 'true' : 'false');
+    }
+    if (effectiveParams.includeDetails !== undefined) {
+      args.push('-IncludeDetails', effectiveParams.includeDetails ? 'true' : 'false');
+    }
+    if (effectiveParams.autoCompile !== undefined) {
+      args.push('-AutoCompile', effectiveParams.autoCompile ? 'true' : 'false');
     }
 
     if (dryRun) {
@@ -116,9 +190,9 @@ export function createUniversalBridge(options = {}) {
 
     try {
       const { stdout } = await execFileFn('powershell.exe', args, {
-        timeout: params.timeoutMs || 25000,
+        timeout: effectiveParams.timeoutMs || 25000,
         windowsHide: true,
-        maxBuffer: 4 * 1024 * 1024
+        maxBuffer: 8 * 1024 * 1024
       });
       const trimmed = (stdout || '').trim();
       if (!trimmed) {
@@ -126,15 +200,37 @@ export function createUniversalBridge(options = {}) {
           ok: false,
           action,
           version,
+          ...(generatedSourcePath ? { generatedSourcePath } : {}),
           error: 'Openness Bridge 未返回输出。'
         };
       }
-      return JSON.parse(trimmed);
+      const parsed = JSON.parse(trimmed);
+      if (generatedSourcePath && !parsed.generatedSourcePath) {
+        parsed.generatedSourcePath = generatedSourcePath;
+      }
+      if (
+        action === 'export_block' &&
+        parsed?.ok &&
+        typeof parsed.xmlContent === 'string' &&
+        parsed.xmlContent.trim()
+      ) {
+        try {
+          parsed.analysis = analyzeBlockSource({
+            content: parsed.xmlContent,
+            format: 'xml',
+            fileName: `${parsed.blockName || effectiveParams.blockName || 'Block'}.xml`
+          });
+        } catch {
+          // 离线解析失败不影响原始导出内容返回
+        }
+      }
+      return parsed;
     } catch (error) {
       return {
         ok: false,
         action,
         version,
+        ...(generatedSourcePath ? { generatedSourcePath } : {}),
         error: error?.message || String(error)
       };
     }
@@ -199,6 +295,21 @@ export function createUniversalBridge(options = {}) {
     },
     compileProject(opts = {}) {
       return runAction('compile', opts);
+    },
+    deleteDevice(opts = {}) {
+      return runAction('delete_device', opts);
+    },
+    deleteBlock(opts = {}) {
+      return runAction('delete_block', opts);
+    },
+    deleteTagTable(opts = {}) {
+      return runAction('delete_tag_table', opts);
+    },
+    deleteTag(opts = {}) {
+      return runAction('delete_tag', opts);
+    },
+    deleteUdt(opts = {}) {
+      return runAction('delete_udt', opts);
     }
   };
 }

@@ -42,7 +42,7 @@ export function parseMajorVersion(input) {
  * @returns {{ complete: boolean, found: string[], missing: string[] }}
  */
 export function checkOpennessDlls(opennessPath, majorVersion, fsOps = fs) {
-  const required = majorVersion >= 20
+  const required = majorVersion >= 21
     ? REQUIRED_OPENNESS_DLLS.v20Plus
     : REQUIRED_OPENNESS_DLLS.legacy;
 
@@ -70,7 +70,13 @@ export function checkOpennessDlls(opennessPath, majorVersion, fsOps = fs) {
     .map((name) => String(name))
     .filter((name) => name.toLowerCase().endsWith('.dll') && name.startsWith('Siemens.Engineering'));
 
-  const missing = required.filter((dll) => !entrySet.has(dll));
+  let missing = required.filter((dll) => !entrySet.has(dll));
+  // V20 同时兼容模块化 DLL（Base + Step7）与传统单体 DLL（Siemens.Engineering.dll）
+  if (majorVersion === 20) {
+    const hasModular = REQUIRED_OPENNESS_DLLS.v20Plus.every((dll) => entrySet.has(dll));
+    const hasLegacy = REQUIRED_OPENNESS_DLLS.legacy.every((dll) => entrySet.has(dll));
+    missing = (hasModular || hasLegacy) ? [] : REQUIRED_OPENNESS_DLLS.v20Plus.filter((dll) => !entrySet.has(dll));
+  }
 
   return {
     complete: missing.length === 0 && found.length > 0,
@@ -124,41 +130,100 @@ function inferInstallPathFromOpenness(opennessPath) {
 }
 
 /**
- * 当注册表 Openness 键缺失或未填写路径时，根据博途安装目录兜底探测 PublicAPI 目录
+ * 从运行中的博途进程可执行文件路径推导出博途安装根目录
+ * 例如：C:\Program Files\Siemens\Automation\Portal V16\Bin\Siemens.Automation.Portal.exe -> C:\Program Files\Siemens\Automation\Portal V16
+ * @param {string} executablePath
+ * @returns {string}
+ */
+export function inferInstallPathFromExecutable(executablePath) {
+  if (!executablePath) return '';
+  const normalized = path.win32.normalize(executablePath);
+  const match = normalized.match(/^(.*)[\\\/]Bin[\\\/]Siemens\.Automation\.Portal\.exe$/i);
+  if (match && match[1]) {
+    return match[1];
+  }
+  return '';
+}
+
+/**
+ * 当注册表 Openness 键缺失或未填写路径时，根据博途安装目录、环境变量与标准磁盘路径兜底探测 PublicAPI 目录
  * @param {string} installPath
  * @param {number} majorVersion
  * @param {{ existsSync?: Function }} [fsOps]
- * @returns {string}
+ * @param {object} [envVars]
+ * @returns {{ opennessPath: string, sourceTag: string } | null}
  */
-function resolveFallbackOpennessPath(installPath, majorVersion, fsOps = fs) {
-  if (!installPath) return '';
-  const baseCandidates = majorVersion >= 20
-    ? [
-        path.win32.join(installPath, 'PublicAPI', `V${majorVersion}`, 'net48'),
-        path.win32.join(installPath, 'PublicAPI', `V${majorVersion}`)
-      ]
-    : [
-        path.win32.join(installPath, 'PublicAPI', `V${majorVersion}`),
-        path.win32.join(installPath, 'PublicAPI', `V${majorVersion}`, 'net48')
-      ];
+function resolveFallbackOpennessPath(installPath, majorVersion, fsOps = fs, envVars = process.env) {
+  const candidates = [];
+  const pushRoot = (root, sourceTag) => {
+    if (!root) return;
+    const cleanRoot = String(root).trim().replace(/^"+|"+$/g, '');
+    if (!cleanRoot) return;
+    if (majorVersion >= 20) {
+      candidates.push({ dir: path.win32.join(cleanRoot, 'PublicAPI', `V${majorVersion}`, 'net48'), sourceTag });
+      candidates.push({ dir: path.win32.join(cleanRoot, 'PublicAPI', `V${majorVersion}`), sourceTag });
+    } else {
+      candidates.push({ dir: path.win32.join(cleanRoot, 'PublicAPI', `V${majorVersion}`), sourceTag });
+      candidates.push({ dir: path.win32.join(cleanRoot, 'PublicAPI', `V${majorVersion}`, 'net48'), sourceTag });
+    }
+  };
 
-  for (const dir of baseCandidates) {
-    const hasBase = fsOps.existsSync(path.win32.join(dir, 'Siemens.Engineering.Base.dll'));
-    const hasLegacy = fsOps.existsSync(path.win32.join(dir, 'Siemens.Engineering.dll'));
-    if (hasBase || hasLegacy || fsOps.existsSync(dir)) {
-      return dir;
+  if (installPath) {
+    pushRoot(installPath, 'InstallPathFallback');
+  }
+
+  const envVerDir = envVars?.[`TiaPortalV${majorVersion}Dir`];
+  if (envVerDir) {
+    candidates.push({ dir: String(envVerDir).trim().replace(/^"+|"+$/g, ''), sourceTag: 'EnvFallback' });
+  }
+  const envLocation = envVars?.TiaPortalLocation;
+  if (envLocation) {
+    pushRoot(envLocation, 'EnvFallback');
+  }
+
+  const standardRoots = [
+    `C:\\Program Files\\Siemens\\Automation\\Portal V${majorVersion}`,
+    `D:\\Program Files\\Siemens\\Automation\\Portal V${majorVersion}`,
+    `D:\\TIA\\Portal V${majorVersion}`,
+    `C:\\TIA\\Portal V${majorVersion}`
+  ];
+  for (const stdRoot of standardRoots) {
+    pushRoot(stdRoot, 'StandardPathFallback');
+  }
+
+  const seen = new Set();
+  for (const cand of candidates) {
+    const key = cand.dir.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const hasBase = fsOps.existsSync(path.win32.join(cand.dir, 'Siemens.Engineering.Base.dll'));
+    const hasLegacy = fsOps.existsSync(path.win32.join(cand.dir, 'Siemens.Engineering.dll'));
+    if (hasBase || hasLegacy) {
+      return { opennessPath: cand.dir, sourceTag: cand.sourceTag };
     }
   }
-  return '';
+
+  // 次级兜底：目录存在时也返回已知 installPath 下的 PublicAPI 目录以便明确展示
+  if (installPath) {
+    const dir = majorVersion >= 20
+      ? path.win32.join(installPath, 'PublicAPI', `V${majorVersion}`, 'net48')
+      : path.win32.join(installPath, 'PublicAPI', `V${majorVersion}`);
+    if (fsOps.existsSync(dir)) {
+      return { opennessPath: dir, sourceTag: 'InstallPathFallback' };
+    }
+  }
+
+  return null;
 }
 
 /**
  * 合并注册表数据并构建规范化的博途安装清单
  * @param {object} rawProbe
  * @param {{ existsSync?: Function, readdirSync?: Function }} [fsOps]
+ * @param {object} [envVars]
  * @returns {Array}
  */
-export function buildInstallations(rawProbe, fsOps = fs) {
+export function buildInstallations(rawProbe, fsOps = fs, envVars = process.env) {
   const byVersion = new Map();
 
   const ensureEntry = (majorVersion) => {
@@ -232,10 +297,30 @@ export function buildInstallations(rawProbe, fsOps = fs) {
     }
 
     const entry = ensureEntry(majorVersion);
+    if (!entry.installPath && sw.installPath) {
+      entry.installPath = sw.installPath;
+    }
     const mergedOptions = new Set([...entry.options, ...extractOptionsFromSubKeys(subKeys)]);
     entry.options = Array.from(mergedOptions).sort();
     if (!entry.source.includes('_InstalledSW')) {
       entry.source.push('_InstalledSW');
+    }
+  }
+
+  // 利用运行中博途进程可执行路径反推并补全 installPath
+  for (const proc of rawProbe.runningProcesses || []) {
+    const inferredRoot = inferInstallPathFromExecutable(proc.executablePath);
+    const majorVersion =
+      parseMajorVersion(proc.executablePath) ||
+      parseMajorVersion(proc.windowTitle);
+    if (!majorVersion || !inferredRoot) continue;
+
+    const entry = ensureEntry(majorVersion);
+    if (!entry.installPath) {
+      entry.installPath = inferredRoot;
+      if (!entry.source.includes('RunningProcessFallback')) {
+        entry.source.push('RunningProcessFallback');
+      }
     }
   }
 
@@ -252,18 +337,22 @@ export function buildInstallations(rawProbe, fsOps = fs) {
     }
   }
 
-  // 对每个版本校验 Openness DLL 完整性，并在缺少 Openness 路径时从 installPath 兜底探测
+  // 对每个版本校验 Openness DLL 完整性；即使 installPath 与 opennessPath 均为空也执行标准路径兜底探测
   const installations = Array.from(byVersion.values())
     .filter((entry) => entry.opennessPath || entry.installPath || entry.options.length > 0)
     .map((entry) => {
       let opennessPath = entry.opennessPath;
+      let installPath = entry.installPath;
       const source = [...entry.source];
-      if (!opennessPath && entry.installPath) {
-        const fallbackDir = resolveFallbackOpennessPath(entry.installPath, entry.majorVersion, fsOps);
-        if (fallbackDir) {
-          opennessPath = fallbackDir;
-          if (!source.includes('InstallPathFallback')) {
-            source.push('InstallPathFallback');
+      if (!opennessPath) {
+        const fallback = resolveFallbackOpennessPath(installPath, entry.majorVersion, fsOps, envVars);
+        if (fallback) {
+          opennessPath = fallback.opennessPath;
+          if (!installPath) {
+            installPath = inferInstallPathFromOpenness(opennessPath);
+          }
+          if (!source.includes(fallback.sourceTag)) {
+            source.push(fallback.sourceTag);
           }
         }
       }
@@ -274,6 +363,7 @@ export function buildInstallations(rawProbe, fsOps = fs) {
       }
       return {
         ...entry,
+        installPath,
         opennessPath,
         source,
         options: Array.from(optionsSet).sort(),

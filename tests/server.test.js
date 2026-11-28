@@ -176,8 +176,8 @@ class MockGatewayController extends EventEmitter {
     return { ok: true, format: 'json', items: [{ id: 'audit-1' }] };
   }
 
-  listBlueprintTemplates() {
-    return [{ id: 's7-1500-basic', name: 'S7-1500 标准产线骨架' }];
+  listBlueprintTemplates(opts = {}) {
+    return [{ id: 's7-1500-basic', name: 'S7-1500 标准产线骨架', resourceRoot: opts.resourceRoot }];
   }
 
   getPrewarmStatus() {
@@ -305,10 +305,18 @@ describe('httpServer + apiRouter REST 与 SSE 契约测试', () => {
         warnings: [],
         fixedContent: autoFix ? `\uFEFF${content}` : undefined
       }),
-      searchTools: ({ query, category, version }) => ({
+      searchTools: ({ studioRoot, resourceRoot, query, category, version }) => ({
         total: 1,
         categories: ['PLC'],
-        items: [{ name: 'GetProjectTree', category: category || 'PLC', minVersion: Number(version || 20), query }]
+        items: [
+          {
+            name: 'GetProjectTree',
+            category: category || 'PLC',
+            minVersion: Number(version || 20),
+            query,
+            hasResourceRoot: Boolean(resourceRoot || studioRoot)
+          }
+        ]
       }),
       convertTableData: ({ direction, kind, data }) => ({
         ok: true,
@@ -519,6 +527,7 @@ describe('httpServer + apiRouter REST 与 SSE 契约测试', () => {
     const catalog = await fetch(`${baseUrl}/api/catalog?q=Tree&category=PLC&version=21`).then((r) => r.json());
     assert.equal(catalog.total, 1);
     assert.equal(catalog.items[0].name, 'GetProjectTree');
+    assert.equal(catalog.items[0].hasResourceRoot, true);
 
     // 3. POST /api/analyze/block
     const analyzed = await fetch(`${baseUrl}/api/analyze/block`, {

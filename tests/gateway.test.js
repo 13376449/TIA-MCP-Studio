@@ -514,9 +514,18 @@ test('v2.0 工具目录、多格式预检 autoFix、表格编解码、快照审�
     await controller.stopPrewarm();
     assert.equal(controller.getPrewarmStatus().active, false);
 
-    // V18 工程自动降级到 Bridge
-    const v18Res = await controller.invokeTool({
+    // V18 工程严格版本隔离：禁止调用 V20+ 专属 MCP 工具 GetProjectTree，必须使用 V18 原生 Bridge 工具
+    const v18Mixed = await controller.invokeTool({
       toolName: 'GetProjectTree',
+      projectPath: 'D:\\Legacy\\OldLine.ap18',
+    });
+    assert.equal(v18Mixed.ok, false);
+    assert.equal(v18Mixed.blocked, true);
+    assert.equal(v18Mixed.code, ERROR_CODES.VERSION_MISMATCH);
+    assert.equal(v18Mixed.recommendedBridgeTool, 'bridge_get_project_tree');
+
+    const v18Res = await controller.invokeTool({
+      toolName: 'bridge_get_project_tree',
       projectPath: 'D:\\Legacy\\OldLine.ap18',
     });
     assert.equal(v18Res.ok, true);
@@ -637,8 +646,9 @@ test('v3.1 PROFINET 规划校验、防丢档自动保存守护与 resourceRoot/d
     assert.ok(catalog.items.some((t) => t.name === 'bridge_set_profinet'));
     assert.ok(catalog.items.some((t) => t.name === 'tia_profinet_validate'));
 
-    // 5. 纯 V16 环境 Prewarm 多版本支持与自动选择
+    // 5. 纯 V16 环境 Prewarm、严格版本隔离（禁止混用 V20+ MCP）与 Bridge 原生删除审批闭环
     const probedVersions = [];
+    const bridgeActionsCalled = [];
     const v16Controller = createGatewayController({
       studioRoot,
       detector: {
@@ -648,6 +658,10 @@ test('v3.1 PROFINET 规划校验、防丢档自动保存守护与 resourceRoot/d
         probeOpenness: async (ver) => {
           probedVersions.push(ver);
           return { ok: true, version: ver, tiaPortalTypeAvailable: true };
+        },
+        runAction: async (action, params) => {
+          bridgeActionsCalled.push({ action, params });
+          return { ok: true, action, version: params.version, via: 'universal-bridge' };
         },
       },
     });
@@ -659,14 +673,98 @@ test('v3.1 PROFINET 规划校验、防丢档自动保存守护与 resourceRoot/d
     assert.equal(prewarmV16.engineType, 'universal-bridge');
     assert.deepEqual(probedVersions, ['16']);
 
-    const bootstrapV16 = await v16Controller.invokeTool({
-      toolName: 'Bootstrap',
+    // V16 环境下禁止调用 V20+ Openness MCP 工具（如 DeleteDevice / DeletePlcTagTable）
+    v16Controller.setConfig({ accessMode: 'read-write' });
+    const mixedDeleteDevice = await v16Controller.invokeTool({
+      toolName: 'DeleteDevice',
+      args: { deviceName: 'PLC_2' },
+    });
+    assert.equal(mixedDeleteDevice.ok, false);
+    assert.equal(mixedDeleteDevice.blocked, true);
+    assert.equal(mixedDeleteDevice.code, ERROR_CODES.VERSION_MISMATCH);
+    assert.equal(mixedDeleteDevice.recommendedBridgeTool, 'bridge_delete_device');
+    assert.equal(mixedDeleteDevice.recommendedBridgeAction, 'delete_device');
+
+    const mixedDeleteTagTable = await v16Controller.invokeTool({
+      toolName: 'DeletePlcTagTable',
+      args: { targetName: 'TempTags' },
+    });
+    assert.equal(mixedDeleteTagTable.ok, false);
+    assert.equal(mixedDeleteTagTable.blocked, true);
+    assert.equal(mixedDeleteTagTable.code, ERROR_CODES.VERSION_MISMATCH);
+    assert.equal(mixedDeleteTagTable.recommendedBridgeTool, 'bridge_delete_tag_table');
+
+    // V16 环境下检索 delete 工具只返回 V16 原生 Bridge 删除工具，绝不混入 minVersion=20 的高版本 MCP 工具
+    const v16DeleteCatalog = v16Controller.searchTools({ query: 'delete' });
+    assert.ok(v16DeleteCatalog.items.length >= 5);
+    assert.ok(v16DeleteCatalog.items.every((item) => item.source !== 'openness-mcp' && item.minVersion <= 16));
+    assert.ok(v16DeleteCatalog.items.some((item) => item.name === 'bridge_delete_device'));
+    assert.ok(v16DeleteCatalog.items.some((item) => item.name === 'bridge_delete_tag_table'));
+
+    // V16 原生删除动作走安全闸门：read-only 物理拦截，read-write 触发人工审批，批准后经 Bridge 执行
+    v16Controller.setConfig({ accessMode: 'read-only' });
+    const deniedV16Del = await v16Controller.invokeTool({
+      toolName: 'bridge_delete_device',
+      args: { deviceName: 'PLC_2', version: '16' },
+    });
+    assert.equal(deniedV16Del.blocked, true);
+    assert.equal(deniedV16Del.code, ERROR_CODES.ACCESS_DENIED);
+
+    v16Controller.setConfig({ accessMode: 'read-write' });
+    const pendingV16Del = await v16Controller.invokeTool({
+      toolName: 'bridge_delete_device',
+      args: { deviceName: 'PLC_2', version: '16' },
+    });
+    assert.equal(pendingV16Del.pendingApproval, true);
+    assert.equal(pendingV16Del.approval.riskLevel, 'critical');
+    const approvedV16Del = await v16Controller.approveRequest(pendingV16Del.approvalId);
+    assert.equal(approvedV16Del.ok, true);
+    assert.equal(bridgeActionsCalled.some((x) => x.action === 'delete_device'), true);
+
+    const probeV16 = await v16Controller.invokeTool({
+      toolName: 'bridge_probe_openness',
       args: { version: '16' },
     });
-    assert.equal(bootstrapV16.ok, true);
-    assert.equal(bootstrapV16.result.version, '16');
+    assert.equal(probeV16.ok, true);
+    assert.equal(probeV16.result.version, '16');
     await v16Controller.stopPrewarm();
     assert.equal(v16Controller.getPrewarmStatus().active, false);
+
+    // 6. v3.2 模拟 Electron 打包态目录（仅存在 resources/manifest 与 resources/templates，无 upstream/）
+    const packagedRoot = path.join(tmpDir, 'packaged-app');
+    const resourcesDir = path.join(packagedRoot, 'resources');
+    fs.mkdirSync(path.join(resourcesDir, 'manifest'), { recursive: true });
+    fs.mkdirSync(path.join(resourcesDir, 'templates', 'plc'), { recursive: true });
+    fs.mkdirSync(path.join(resourcesDir, 'bridge'), { recursive: true });
+    fs.writeFileSync(path.join(resourcesDir, 'bridge', 'openness-runner.ps1'), '# stub', 'utf8');
+    fs.copyFileSync(
+      path.join(studioRoot, 'upstream', 'TIA_Portal_Openness_MCP', 'manifest', 'tools-list.json'),
+      path.join(resourcesDir, 'manifest', 'tools-list.json'),
+    );
+    fs.writeFileSync(
+      path.join(resourcesDir, 'templates', 'plc', 'motor-blueprint.json'),
+      JSON.stringify({ name: 'MotorBlueprint' }),
+      'utf8',
+    );
+
+    const pkgCatalog = loadToolCatalog(packagedRoot, resourcesDir);
+    assert.ok(pkgCatalog.total >= 200, `打包态工具数应 >= 200，实际为 ${pkgCatalog.total}`);
+    const pkgBlockSearch = searchTools({
+      query: 'block',
+      version: 16,
+      studioRoot: packagedRoot,
+      resourceRoot: resourcesDir,
+    });
+    assert.ok(pkgBlockSearch.items.some((t) => t.name === 'bridge_export_block'));
+
+    const pkgController = createGatewayController({
+      studioRoot: packagedRoot,
+      resourceRoot: resourcesDir,
+      dataDir: path.join(tmpDir, 'packaged-userdata'),
+    });
+    const pkgTemplates = pkgController.listBlueprintTemplates();
+    assert.equal(pkgTemplates.total, 1);
+    assert.equal(pkgTemplates.items[0].name, 'motor-blueprint.json');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

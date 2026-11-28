@@ -1020,3 +1020,159 @@ test('v3.1 新增工具：tia_profinet_validate、tia_autosave_control 与 tia_v
   assert.equal(bridgeCalls[1].action, 'set_profinet');
 });
 
+test('v3.2 工具链：无磁盘文件直接传 content 调用 tia_v16_bridge_action(import_scl) 自动补 BOM 预检并透传 Bridge', async (t) => {
+  const dataDir = createTempDir();
+  t.after(() => removeDirSafe(dataDir));
+
+  const { factory } = createMockWorkerFactory();
+  const gateway = createGatewayController({
+    detector: createMockDetector(),
+    studioRoot: process.cwd(),
+    snapshotDir: path.join(dataDir, 'snapshots'),
+    auditDir: path.join(dataDir, 'audit'),
+    workerFactory: factory,
+    skipHandshake: true,
+  });
+  gateway.setConfig({ accessMode: 'full' });
+
+  const bridgeCalls = [];
+  const mockBridge = {
+    async runAction(action, params) {
+      bridgeCalls.push({ action, params });
+      return { ok: true, action, version: params.version, imported: true };
+    },
+  };
+
+  let testCase = 'import_scl_valid';
+  let turn = 0;
+  const mockAi = await startMockAiServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+    turn += 1;
+
+    if (testCase === 'import_scl_valid') {
+      if (turn === 1) {
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call_scl_mem_1',
+                      type: 'function',
+                      function: {
+                        name: 'tia_v16_bridge_action',
+                        arguments: JSON.stringify({
+                          action: 'import_scl',
+                          version: '16',
+                          blockName: 'FB_Conveyor',
+                          content: 'FUNCTION_BLOCK "FB_Conveyor"\n// 中文电机控制块\nBEGIN\nEND_FUNCTION_BLOCK',
+                        }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: 'tool_calls',
+              },
+            ],
+          })}\n\n`,
+        );
+        res.end('data: [DONE]\n\n');
+        return;
+      }
+      const toolOut = JSON.parse(req.body.messages.at(-1).content);
+      assert.equal(toolOut.ok, true);
+      assert.equal(toolOut.preflight.ok, true);
+      assert.ok(toolOut.preflight.appliedFixes.includes('ADDED_UTF8_BOM'));
+      res.write(
+        `data: ${JSON.stringify({
+          choices: [{ delta: { content: '内存 SCL 源码已通过预检补齐 BOM 并导入 V16。' }, finish_reason: 'stop' }],
+        })}\n\n`,
+      );
+      res.end('data: [DONE]\n\n');
+      return;
+    }
+
+    if (testCase === 'import_scl_invalid') {
+      if (turn === 1) {
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call_scl_bad_1',
+                      type: 'function',
+                      function: {
+                        name: 'tia_v16_bridge_action',
+                        arguments: JSON.stringify({
+                          action: 'import_scl',
+                          version: '16',
+                          content: 'FUNCTION_BLOCK "FB_Broken"\nBEGIN\n',
+                        }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: 'tool_calls',
+              },
+            ],
+          })}\n\n`,
+        );
+        res.end('data: [DONE]\n\n');
+        return;
+      }
+      const toolOut = JSON.parse(req.body.messages.at(-1).content);
+      assert.equal(toolOut.ok, false);
+      assert.equal(toolOut.blocked, true);
+      assert.equal(toolOut.code, 'PREFLIGHT_FAILED');
+      res.write(
+        `data: ${JSON.stringify({
+          choices: [{ delta: { content: 'SCL 缺少 END_FUNCTION_BLOCK，已被预检拦截。' }, finish_reason: 'stop' }],
+        })}\n\n`,
+      );
+      res.end('data: [DONE]\n\n');
+    }
+  });
+  t.after(() => mockAi.close());
+
+  const service = createAgentService({
+    dataDir,
+    detector: createMockDetector(),
+    bridge: mockBridge,
+    gatewayController: gateway,
+    preflightSource,
+    searchTools,
+  });
+
+  service.saveProfile({
+    name: 'v3.2 Mock OpenAI',
+    protocol: 'openai',
+    baseUrl: `${mockAi.baseUrl}/v1`,
+    model: 'gpt-4o',
+    apiKey: 'sk-v32',
+  });
+
+  // 1) 合法内存 SCL（含中文无 BOM）自动补 BOM 并传给 Bridge
+  testCase = 'import_scl_valid';
+  turn = 0;
+  const resOk = await service.runChat({ message: '直接导入内存 SCL 到 V16' });
+  assert.equal(resOk.status, 'done');
+  assert.match(resOk.message, /补齐 BOM/);
+  assert.equal(bridgeCalls.length, 1);
+  assert.equal(bridgeCalls[0].action, 'import_scl');
+  assert.ok(bridgeCalls[0].params.content.startsWith('\uFEFF'));
+  assert.equal(bridgeCalls[0].params.autoCompile, true);
+
+  // 2) 非法 SCL（未闭合）被预检拦截，不调用 Bridge
+  testCase = 'import_scl_invalid';
+  turn = 0;
+  const resBad = await service.runChat({ message: '导入未闭合的 SCL' });
+  assert.equal(resBad.status, 'done');
+  assert.match(resBad.message, /预检拦截/);
+  assert.equal(bridgeCalls.length, 1);
+});
+

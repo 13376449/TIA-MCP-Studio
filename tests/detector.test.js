@@ -355,3 +355,59 @@ test('V16 缺少 Openness 注册表路径时从 installPath 兜底探测，且�
   const runtimeCheck = doc.checks.find((c) => c.id === 'v21-runtime');
   assert.equal(runtimeCheck?.status, 'pass');
 });
+
+test('V16 注册表 installPath 与 opennessPath 均为空时能从标准磁盘路径及运行进程自动补全并判为完整', () => {
+  const v16Dir = 'C:\\Program Files\\Siemens\\Automation\\Portal V16\\PublicAPI\\V16';
+  const mockFs = {
+    existsSync: (p) => {
+      const s = String(p);
+      return s === v16Dir || s === `${v16Dir}\\Siemens.Engineering.dll`;
+    },
+    readdirSync: (p) => (String(p) === v16Dir ? ['Siemens.Engineering.dll', 'Siemens.Engineering.Hmi.dll'] : [])
+  };
+
+  // 场景 A：只有 _InstalledSW.TIAP16，注册表无路径且无进程，通过标准磁盘路径自动兜底并回填 installPath
+  const installsStd = buildInstallations({
+    opennessEntries: [],
+    installedApps: [],
+    installedSw: [
+      { keyName: 'TIAP16', installPath: '', subKeys: ['Step7_All'] }
+    ],
+    runningProcesses: []
+  }, mockFs, {});
+
+  assert.equal(installsStd.length, 1);
+  assert.equal(installsStd[0].majorVersion, 16);
+  assert.equal(installsStd[0].installPath, 'C:\\Program Files\\Siemens\\Automation\\Portal V16');
+  assert.equal(installsStd[0].opennessPath, v16Dir);
+  assert.equal(installsStd[0].dllStatus.complete, true);
+  assert.deepEqual(installsStd[0].dllStatus.missing, []);
+  assert.ok(installsStd[0].source.includes('StandardPathFallback'));
+
+  // 场景 B：自定义盘符下仅有运行中博途进程 executablePath，反推根目录并找到 Openness DLL
+  const customDir = 'E:\\Siemens\\Portal V16\\PublicAPI\\V16';
+  const customFs = {
+    existsSync: (p) => String(p) === customDir || String(p) === `${customDir}\\Siemens.Engineering.dll`,
+    readdirSync: (p) => (String(p) === customDir ? ['Siemens.Engineering.dll'] : [])
+  };
+  const installsProc = buildInstallations({
+    opennessEntries: [],
+    installedApps: [],
+    installedSw: [
+      { keyName: 'TIAP16', installPath: '', subKeys: ['Step7_All'] }
+    ],
+    runningProcesses: [
+      {
+        pid: 14456,
+        name: 'Siemens.Automation.Portal',
+        windowTitle: 'TIA Portal V16',
+        executablePath: 'E:\\Siemens\\Portal V16\\Bin\\Siemens.Automation.Portal.exe'
+      }
+    ]
+  }, customFs, {});
+
+  assert.equal(installsProc[0].installPath, 'E:\\Siemens\\Portal V16');
+  assert.equal(installsProc[0].opennessPath, customDir);
+  assert.equal(installsProc[0].dllStatus.complete, true);
+  assert.ok(installsProc[0].source.includes('RunningProcessFallback'));
+});

@@ -136,8 +136,11 @@ END_FUNCTION`;
 
 import { BRIDGE_ACTIONS } from '../src/bridge/index.js';
 
-test('createUniversalBridge 19 个 V16-V21 标准动作均支持 runAction DryRun 计划返回', async () => {
-  assert.equal(BRIDGE_ACTIONS.length, 19);
+test('createUniversalBridge 24 个 V16-V21 标准动作（含 5 项删除动作）均支持 runAction DryRun 计划返回', async () => {
+  assert.equal(BRIDGE_ACTIONS.length, 24);
+  for (const delAction of ['delete_device', 'delete_block', 'delete_tag_table', 'delete_tag', 'delete_udt']) {
+    assert.ok(BRIDGE_ACTIONS.includes(delAction), `BRIDGE_ACTIONS 应包含 ${delAction}`);
+  }
   const bridge = createUniversalBridge({
     execFileFn: async (_cmd, args) => {
       const actionIdx = args.indexOf('-Action');
@@ -179,4 +182,153 @@ test('createUniversalBridge 在本机实测 listOpenProjects("21") 不发生 Sta
   assert.equal(res.ok, true, `listOpenProjects 失败: ${res.error || ''}`);
   assert.equal(res.action, 'list_projects');
   assert.ok(Array.isArray(res.projects));
+});
+
+test('openness-runner.ps1 采用纯 C# OpennessAssemblyResolver 防重入且 Bridge 显式传递 -STA', async () => {
+  const psPath = new URL('../src/bridge/openness-runner.ps1', import.meta.url);
+  const { readFileSync } = await import('node:fs');
+  const psContent = readFileSync(psPath, 'utf8');
+
+  assert.equal(psContent.includes('add_AssemblyResolve({'), false, '不应再使用 PowerShell ScriptBlock 作为 AssemblyResolve 回调');
+  assert.ok(psContent.includes('TiaMcpStudio.OpennessAssemblyResolver'), '应使用纯 C# OpennessAssemblyResolver');
+  assert.ok(psContent.includes('[ThreadStatic]'), '应包含 ThreadStatic 防重入深度保护');
+  assert.ok(psContent.includes('.Dispose()'), '应在 finally 中释放 TiaPortal 实例连接');
+
+  let capturedArgs = [];
+  const bridge = createUniversalBridge({
+    execFileFn: async (_cmd, args) => {
+      capturedArgs = args;
+      return { stdout: JSON.stringify({ ok: true, action: 'probe', version: '16' }) };
+    }
+  });
+  await bridge.probeOpenness('16');
+  assert.equal(capturedArgs[0], '-STA', '应显式以 -STA 模式启动 PowerShell');
+});
+
+test('openness-runner.ps1 已写实 get_tree/export_block 等动作且 Bridge 自动透传参数并解析导出块', async () => {
+  const psPath = new URL('../src/bridge/openness-runner.ps1', import.meta.url);
+  const { readFileSync } = await import('node:fs');
+  const psContent = readFileSync(psPath, 'utf8');
+
+  assert.equal(psContent.includes('调度就绪'), false, '不应保留任何空壳占位返回');
+  for (const fn of ['Find-AllSoftwareTargets', 'Collect-PlcBlocks', 'Collect-PlcTagTables', 'Collect-HmiInfo', 'GenerateBlocksFromSource']) {
+    assert.ok(psContent.includes(fn), `缺少真实 Openness 实现函数: ${fn}`);
+  }
+
+  let capturedTreeArgs = [];
+  const sampleXml = `<?xml version="1.0" encoding="utf-8"?>
+<Document>
+  <SW.Blocks.FC ID="0">
+    <AttributeList><Name>FC_Demo</Name><ProgrammingLanguage>SCL</ProgrammingLanguage></AttributeList>
+    <ObjectList>
+      <SW.Blocks.CompileUnit ID="1" CompositionName="CompileUnits">
+        <AttributeList><NetworkSource><StructuredText>Out := In1;</StructuredText></NetworkSource></AttributeList>
+      </SW.Blocks.CompileUnit>
+    </ObjectList>
+  </SW.Blocks.FC>
+</Document>`;
+
+  const bridge = createUniversalBridge({
+    execFileFn: async (_cmd, args) => {
+      const action = args[args.indexOf('-Action') + 1];
+      if (action === 'get_tree') {
+        capturedTreeArgs = args;
+        return { stdout: JSON.stringify({ ok: true, action: 'get_tree', devices: [] }) };
+      }
+      if (action === 'export_block') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            action: 'export_block',
+            blockName: 'FC_Demo',
+            xmlContent: sampleXml
+          })
+        };
+      }
+      return { stdout: JSON.stringify({ ok: true, action }) };
+    }
+  });
+
+  await bridge.getProjectTree({
+    version: '16',
+    includeBlocks: true,
+    includeTags: true,
+    includeDetails: true
+  });
+  assert.equal(capturedTreeArgs[capturedTreeArgs.indexOf('-IncludeBlocks') + 1], 'true');
+  assert.equal(capturedTreeArgs[capturedTreeArgs.indexOf('-IncludeTags') + 1], 'true');
+  assert.equal(capturedTreeArgs[capturedTreeArgs.indexOf('-IncludeDetails') + 1], 'true');
+
+  const exportRes = await bridge.exportBlock({ version: '16', blockName: 'FC_Demo' });
+  assert.equal(exportRes.ok, true);
+  assert.ok(exportRes.analysis, 'export_block 返回 xmlContent 时应自动附带 analysis 逻辑解析');
+  assert.equal(exportRes.analysis.blockName, 'FC_Demo');
+});
+
+import fs from 'node:fs';
+
+test('createUniversalBridge 支持内存 content 自动补 UTF-8 BOM 落盘并透传 AutoCompile', async () => {
+  let capturedArgs = [];
+  const bridge = createUniversalBridge({
+    execFileFn: async (_cmd, args) => {
+      capturedArgs = args;
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          action: 'import_scl',
+          version: '16'
+        })
+      };
+    }
+  });
+
+  const res = await bridge.importScl({
+    version: '16',
+    blockName: 'FB_中文电机',
+    content: 'FUNCTION_BLOCK "FB_中文电机"\nBEGIN\nEND_FUNCTION_BLOCK\n',
+    autoCompile: false
+  });
+
+  assert.equal(res.ok, true);
+  assert.ok(res.generatedSourcePath, '应返回自动生成的临时文件路径');
+  assert.ok(res.generatedSourcePath.endsWith('.scl'));
+  assert.ok(fs.existsSync(res.generatedSourcePath));
+
+  const rawBuf = fs.readFileSync(res.generatedSourcePath);
+  assert.equal(rawBuf[0], 0xef);
+  assert.equal(rawBuf[1], 0xbb);
+  assert.equal(rawBuf[2], 0xbf);
+
+  const srcIdx = capturedArgs.indexOf('-SourcePath');
+  assert.ok(srcIdx >= 0);
+  assert.equal(capturedArgs[srcIdx + 1], res.generatedSourcePath);
+
+  const acIdx = capturedArgs.indexOf('-AutoCompile');
+  assert.ok(acIdx >= 0);
+  assert.equal(capturedArgs[acIdx + 1], 'false');
+
+  fs.unlinkSync(res.generatedSourcePath);
+});
+
+test('openness-runner.ps1 包含 archive_project 压缩模式、export_block 自动编译与 get_cross_references 非占位实现', () => {
+  const psContent = fs.readFileSync(
+    new URL('../src/bridge/openness-runner.ps1', import.meta.url),
+    'utf8'
+  );
+  assert.match(psContent, /\[string\]\$AutoCompile = 'true'/);
+  assert.match(psContent, /ProjectArchivationMode\]::Compressed/);
+  assert.match(psContent, /\$project\.Save\(\)/);
+  assert.match(psContent, /autoCompiled\s*=\s*\$true/);
+  assert.match(psContent, /compileErrors\s*=/);
+  assert.match(psContent, /CrossReferenceService/);
+  assert.match(psContent, /StaticSymbolFallback/);
+  assert.doesNotMatch(psContent, /建议使用 tia_analyze_block/);
+});
+
+test('本机实测 openness-runner.ps1 get_tree -DryRun 正常返回', async () => {
+  const bridge = createUniversalBridge();
+  const res = await bridge.getProjectTree({ version: '21', dryRun: true, projectPath: 'D:\\Demo\\Test.ap21' });
+  assert.equal(res.ok, true);
+  assert.equal(res.dryRun, true);
+  assert.equal(res.action, 'get_tree');
 });

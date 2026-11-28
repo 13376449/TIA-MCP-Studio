@@ -11,6 +11,8 @@ import { parseAccessModeFromArgs } from './accessGate.js';
 import { createGatewayController } from './gatewayController.js';
 import { preflightScl } from './preflightScl.js';
 import { GATEWAY_EVENTS, WORKER_STATES } from '../shared/contracts.js';
+import * as detector from '../detector/index.js';
+import { createUniversalBridge } from '../bridge/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -61,15 +63,17 @@ async function main() {
   }
 
   const studioRoot = process.env.TIA_MCP_STUDIO_ROOT || DEFAULT_STUDIO_ROOT;
-  const controller = createGatewayController({ studioRoot });
+  const bridge = createUniversalBridge({ studioRoot });
+  const controller = createGatewayController({ studioRoot, detector, bridge });
   controller.setConfig({ accessMode: modeParse.mode });
+  const activeVersion = await controller.resolveActiveVersion(true);
 
   controller.on(GATEWAY_EVENTS.LOG, (entry) => {
     process.stderr.write(`[${entry.timestamp}] [${entry.level.toUpperCase()}] [${entry.category}] ${entry.message}\n`);
   });
 
   process.stderr.write(
-    `[TIA MCP Gateway] Stdio 代理已启动，安全模式：${modeParse.mode}（来源：${modeParse.source}）\n`,
+    `[TIA MCP Gateway] Stdio 代理已启动，安全模式：${modeParse.mode}（来源：${modeParse.source}），活跃博途版本：V${activeVersion}（引擎：${activeVersion < 20 ? 'universal-bridge' : 'openness-mcp-v21'}）\n`,
   );
 
   const rl = readline.createInterface({
@@ -117,6 +121,27 @@ async function main() {
       }
 
       if (method === 'tools/list') {
+        const curVersion = await controller.resolveActiveVersion();
+        if (curVersion < 20) {
+          // V16–V19 仅暴露网关内置工具与 Universal Openness Bridge 工具，严禁混入 V20/V21 MCP 工具
+          const scoped = controller.searchTools({ version: curVersion });
+          const bridgeTools = (scoped.items || [])
+            .filter((item) => item.source === 'universal-bridge')
+            .map((item) => ({
+              name: item.name,
+              description: item.description,
+              inputSchema: {
+                type: 'object',
+                properties: Object.fromEntries(
+                  (item.parameters || []).map((p) => [p, { type: 'string', description: p }]),
+                ),
+              },
+            }));
+          writeRpcResponse(id, {
+            tools: [...BUILTIN_TOOLS, ...bridgeTools],
+          });
+          return;
+        }
         let workerTools = [];
         if (controller.getStatus().worker.state === WORKER_STATES.RUNNING) {
           try {
@@ -156,10 +181,12 @@ async function main() {
           return;
         }
 
-        // 若下游 Worker 尚未启动则尝试按默认路由拉起
-        if (controller.getStatus().worker.state === WORKER_STATES.STOPPED) {
+        // 仅在 V20+ 且非 bridge_* 工具时才按需拉起对应版本的 Openness MCP Worker；V16–V19 严禁拉起 V21 Worker
+        const curVersion = await controller.resolveActiveVersion();
+        const isBridgeCall = String(toolName || '').toLowerCase().startsWith('bridge_');
+        if (!isBridgeCall && curVersion >= 20 && controller.getStatus().worker.state === WORKER_STATES.STOPPED) {
           try {
-            await controller.startWorker();
+            await controller.startWorker({ preferredVersion: curVersion });
           } catch (startErr) {
             writeRpcResponse(id, {
               content: [{ type: 'text', text: `启动下游 Worker 失败：${startErr.message}` }],

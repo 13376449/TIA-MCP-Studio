@@ -51,6 +51,7 @@ const READ_ONLY_PREFIXES = [
   'show',
   'query',
   'diagnose',
+  'probe',
 ];
 
 /** 高危工具关键字/前缀（删除、下载、在线写入、破坏性工程生命周期） */
@@ -248,8 +249,10 @@ export function resolveEffectiveToolName(toolName, args = {}) {
  */
 export function classifyToolRisk(toolName, args = {}) {
   const effectiveName = resolveEffectiveToolName(toolName, args);
-  const lower = effectiveName.toLowerCase();
+  const rawLower = effectiveName.toLowerCase();
+  const lower = rawLower.startsWith('bridge_') ? rawLower.slice('bridge_'.length) : rawLower;
   const compact = lower.replace(/[_-]/g, '');
+  const rawCompact = rawLower.replace(/[_-]/g, '');
 
   if (!lower) {
     return TOOL_RISK_LEVELS.HIGH_RISK;
@@ -261,7 +264,12 @@ export function classifyToolRisk(toolName, args = {}) {
     typeof args === 'object' &&
     (args.destructive === true || args.force === true || args.overwrite === true);
 
-  if (HIGH_RISK_EXACT_TOOLS.has(lower) || HIGH_RISK_EXACT_TOOLS.has(compact)) {
+  if (
+    HIGH_RISK_EXACT_TOOLS.has(rawLower) ||
+    HIGH_RISK_EXACT_TOOLS.has(rawCompact) ||
+    HIGH_RISK_EXACT_TOOLS.has(lower) ||
+    HIGH_RISK_EXACT_TOOLS.has(compact)
+  ) {
     return TOOL_RISK_LEVELS.HIGH_RISK;
   }
 
@@ -269,7 +277,12 @@ export function classifyToolRisk(toolName, args = {}) {
     return TOOL_RISK_LEVELS.HIGH_RISK;
   }
 
-  if (READ_ONLY_EXACT_TOOLS.has(lower) || READ_ONLY_EXACT_TOOLS.has(compact)) {
+  if (
+    READ_ONLY_EXACT_TOOLS.has(rawLower) ||
+    READ_ONLY_EXACT_TOOLS.has(rawCompact) ||
+    READ_ONLY_EXACT_TOOLS.has(lower) ||
+    READ_ONLY_EXACT_TOOLS.has(compact)
+  ) {
     return hasDestructiveFlag ? TOOL_RISK_LEVELS.HIGH_RISK : TOOL_RISK_LEVELS.READ;
   }
 

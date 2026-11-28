@@ -38,6 +38,11 @@ const BRIDGE_ALL_ACTIONS = [
   'get_cross_references',
   'export_hmi',
   'compile',
+  'delete_device',
+  'delete_block',
+  'delete_tag_table',
+  'delete_tag',
+  'delete_udt',
 ];
 
 /**
@@ -86,13 +91,13 @@ export const AGENT_TOOL_DEFINITIONS = [
   {
     name: 'tia_search_tools',
     description:
-      '在内置 238+ MCP 工具目录中按关键词、分类或风险等级检索可用博途工具及其参数说明。',
+      '按当前本机活跃博途版本检索可用工具目录（严格版本隔离，防止不同版本混用 MCP：V16–V19 仅返回网关与 24 项 Universal Openness Bridge 工具，V20–V21 返回对应版本 Openness MCP 工具）。',
     parameters: {
       type: 'object',
       properties: {
         query: {
           type: 'string',
-          description: '检索关键词，例如 compile、scl、block、hmi、export',
+          description: '检索关键词，例如 compile、scl、block、hmi、export、delete',
         },
         category: {
           type: 'string',
@@ -100,8 +105,12 @@ export const AGENT_TOOL_DEFINITIONS = [
         },
         riskLevel: {
           type: 'string',
-          enum: ['read', 'write', 'destructive'],
+          enum: ['read', 'write', 'destructive', 'high-risk'],
           description: '风险等级过滤',
+        },
+        version: {
+          type: 'string',
+          description: '可选博途主版本号（如 16、21）；留空时自动按本机探测到的活跃版本严格过滤',
         },
         limit: {
           type: 'number',
@@ -264,7 +273,7 @@ export const AGENT_TOOL_DEFINITIONS = [
   {
     name: 'tia_v16_bridge_action',
     description:
-      '通过 Universal Openness Bridge 执行 V16–V21 全版本通用动作（支持 19 项动作：probe, list_projects, open_project, create_project, save, archive_project, get_tree, export_block, import_block_xml, import_scl, export_tags, import_tags, export_udt, import_udt, list_hardware, set_profinet, get_cross_references, export_hmi, compile），读/写严格受安全闸门控制。',
+      '通过 Universal Openness Bridge 执行 V16–V21 全版本原生动作（共 24 项：probe, list_projects, open_project, create_project, save, archive_project, get_tree, export_block, import_block_xml, import_scl, export_tags, import_tags, export_udt, import_udt, list_hardware, set_profinet, get_cross_references, export_hmi, compile, delete_device, delete_block, delete_tag_table, delete_tag, delete_udt）。支持直接通过 content 参数传入 SCL/XML/变量表/UDT 内存源码导入；所有删除动作（delete_*）均属高危操作，严格受 read-only 拦截与 read-write 人工审批队列保护。',
     parameters: {
       type: 'object',
       properties: {
@@ -283,7 +292,27 @@ export const AGENT_TOOL_DEFINITIONS = [
         },
         blockName: {
           type: 'string',
-          description: '目标程序块名称',
+          description: '目标程序块名称（请先通过 get_tree 获取真实块名）',
+        },
+        targetName: {
+          type: 'string',
+          description: '目标变量表/设备/对象名称',
+        },
+        plcName: {
+          type: 'string',
+          description: '可选 PLC 站/软件名称（多 PLC 工程时使用）',
+        },
+        includeBlocks: {
+          type: 'boolean',
+          description: 'get_tree 时是否下钻返回 PLC 程序块与 UDT（默认 true）',
+        },
+        includeTags: {
+          type: 'boolean',
+          description: 'get_tree 时是否下钻返回 PLC 变量表（默认 true）',
+        },
+        includeDetails: {
+          type: 'boolean',
+          description: 'get_tree 时是否包含每个变量表下的详细变量清单（默认 false）',
         },
         outputPath: {
           type: 'string',
@@ -291,7 +320,15 @@ export const AGENT_TOOL_DEFINITIONS = [
         },
         sourcePath: {
           type: 'string',
-          description: '导入源文件路径',
+          description: '导入源文件路径（可选，若无磁盘文件可直接传 content）',
+        },
+        content: {
+          type: 'string',
+          description: '直接传入的 SCL / SimaticML XML / 变量表 / UDT 内存源码内容（无需写磁盘文件）',
+        },
+        autoCompile: {
+          type: 'boolean',
+          description: '导出不一致块时是否自动先编译后重试（默认 true）',
         },
         dryRun: {
           type: 'boolean',
@@ -376,12 +413,32 @@ export function createToolBridge(deps = {}) {
           riskLevel: args.riskLevel || '',
           limit: typeof args.limit === 'number' ? args.limit : 15,
         };
-        if (typeof searchTools === 'function') {
-          const result = searchTools({ studioRoot, ...searchOpts });
-          return { ok: true, ...result };
+        if (args.version !== undefined && args.version !== null && String(args.version).trim() !== '') {
+          searchOpts.version = String(args.version).trim();
+        } else if (gatewayController && typeof gatewayController.resolveActiveVersion === 'function') {
+          const activeVer = await gatewayController.resolveActiveVersion();
+          if (Number.isFinite(activeVer)) {
+            searchOpts.version = String(activeVer);
+          }
+        } else if (detector && typeof detector.scanEnvironment === 'function') {
+          try {
+            const env = await detector.scanEnvironment();
+            const runningVer = (env?.runningProcesses || []).find((p) => Number.isFinite(p?.inferredVersion))?.inferredVersion;
+            const installedVers = (env?.installations || []).map((i) => i.majorVersion).filter(Number.isFinite).sort((a, b) => b - a);
+            const activeVer = runningVer ?? installedVers[0];
+            if (Number.isFinite(activeVer)) {
+              searchOpts.version = String(activeVer);
+            }
+          } catch {
+            // 忽略扫描异常
+          }
         }
         if (gatewayController && typeof gatewayController.searchTools === 'function') {
           const result = gatewayController.searchTools(searchOpts);
+          return { ok: true, ...result };
+        }
+        if (typeof searchTools === 'function') {
+          const result = searchTools({ studioRoot, ...searchOpts });
           return { ok: true, ...result };
         }
         return { ok: false, error: '工具目录检索器（searchTools）未配置。' };
@@ -487,13 +544,22 @@ export function createToolBridge(deps = {}) {
 
         const version = String(args.version || '16').replace(/^v/i, '');
         const dryRun = Boolean(args.dryRun);
+        const autoCompile =
+          args.autoCompile !== undefined ? Boolean(args.autoCompile) : true;
         const actionParams = {
           ...(args.params && typeof args.params === 'object' ? args.params : {}),
           version,
           ...(args.projectPath ? { projectPath: args.projectPath } : {}),
           ...(args.blockName ? { blockName: args.blockName } : {}),
+          ...(args.targetName ? { targetName: args.targetName } : {}),
+          ...(args.plcName ? { plcName: args.plcName } : {}),
+          ...(args.includeBlocks !== undefined ? { includeBlocks: Boolean(args.includeBlocks) } : {}),
+          ...(args.includeTags !== undefined ? { includeTags: Boolean(args.includeTags) } : {}),
+          ...(args.includeDetails !== undefined ? { includeDetails: Boolean(args.includeDetails) } : {}),
           ...(args.outputPath ? { outputPath: args.outputPath } : {}),
           ...(args.sourcePath ? { sourcePath: args.sourcePath } : {}),
+          ...(typeof args.content === 'string' ? { content: args.content } : {}),
+          autoCompile,
           dryRun,
         };
 
@@ -549,6 +615,36 @@ export function createToolBridge(deps = {}) {
           }
         }
 
+        // 1.5) import_scl 内存源码自动预检与 UTF-8 BOM 补齐
+        let preflightResult = null;
+        if (
+          !dryRun &&
+          action === 'import_scl' &&
+          typeof actionParams.content === 'string' &&
+          !actionParams.sourcePath &&
+          typeof preflightSource === 'function'
+        ) {
+          preflightResult = preflightSource({
+            content: actionParams.content,
+            format: 'scl',
+            autoFix: true,
+          });
+          if (!preflightResult.ok) {
+            const reason = `SCL 源码预检未通过（共 ${preflightResult.errors?.length ?? 0} 个错误），已拦截导入。`;
+            return {
+              ok: false,
+              blocked: true,
+              code: ERROR_CODES.PREFLIGHT_FAILED,
+              message: reason,
+              reason,
+              preflight: preflightResult,
+            };
+          }
+          if (typeof preflightResult.fixedContent === 'string') {
+            actionParams.content = preflightResult.fixedContent;
+          }
+        }
+
         // 2) 直接调用 Universal Openness Bridge（支持 V16-V21 全版本）
         if (bridge && typeof bridge.runAction === 'function') {
           const bridgeRes = await bridge.runAction(action, actionParams);
@@ -557,6 +653,7 @@ export function createToolBridge(deps = {}) {
             action,
             version,
             dryRun,
+            ...(preflightResult ? { preflight: preflightResult } : {}),
             result: bridgeRes,
           };
         }
@@ -599,18 +696,24 @@ export function createToolBridge(deps = {}) {
           projectPath,
         });
 
-        // read-only 或安全闸门拦截
+        // read-only、版本隔离或安全闸门拦截
         if (res?.blocked) {
           const isReadOnlyDenied = res.code === ERROR_CODES.ACCESS_DENIED;
-          const safetyTip = isReadOnlyDenied
-            ? '【安全拦截】当前网关处于只读模式（read-only），已物理拦截写/删/下载操作。如需执行此类操作，请提示用户在工作台右上角或安全中心切换至“受控写（read-write）”或“完全模式（full）”。'
-            : `【预检/安全拦截】操作 '${targetToolName}' 未通过安全检查：${res.reason || '被网关拦截'}`;
+          const isVersionMismatch = res.code === ERROR_CODES.VERSION_MISMATCH;
+          const safetyTip = isVersionMismatch
+            ? res.reason || `【版本隔离拦截】目标工具 '${targetToolName}' 与当前博途版本不兼容，禁止跨版本混用 MCP。`
+            : isReadOnlyDenied
+              ? '【安全拦截】当前网关处于只读模式（read-only），已物理拦截写/删/下载操作。如需执行此类操作，请提示用户在工作台右上角或安全中心切换至“受控写（read-write）”或“完全模式（full）”。'
+              : `【预检/安全拦截】操作 '${targetToolName}' 未通过安全检查：${res.reason || '被网关拦截'}`;
           return {
             ok: false,
             blocked: true,
             code: res.code || ERROR_CODES.ACCESS_DENIED,
             message: safetyTip,
             reason: res.reason || safetyTip,
+            ...(res.targetVersion ? { targetVersion: res.targetVersion } : {}),
+            ...(res.recommendedBridgeTool ? { recommendedBridgeTool: res.recommendedBridgeTool } : {}),
+            ...(res.recommendedBridgeAction ? { recommendedBridgeAction: res.recommendedBridgeAction } : {}),
             preflight: res.preflight || null,
             decision: res.decision || null,
           };

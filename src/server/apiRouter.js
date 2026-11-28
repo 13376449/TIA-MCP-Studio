@@ -128,6 +128,7 @@ function fallbackPreflightScl({ content = '', filePath = '', hasBom = false } = 
 export function createApiRouter(deps = {}) {
   const {
     studioRoot = process.cwd(),
+    resourceRoot = studioRoot,
     detector,
     bridge,
     analyzeBlockSource,
@@ -475,16 +476,29 @@ export function createApiRouter(deps = {}) {
         throw createHttpError(503, '能力矩阵服务未就绪');
       }
 
-      // 15. 工具全景目录搜索
+      // 15. 工具全景目录搜索（默认按版本隔离；传 all=true 可查看全版本目录）
       if (method === 'GET' && pathname === '/api/catalog') {
         const query = urlObj.searchParams.get('q') ?? urlObj.searchParams.get('query') ?? '';
         const category = urlObj.searchParams.get('category') || '';
         const version = urlObj.searchParams.get('version') || '';
-        const searchFn = searchTools || gatewayController?.searchTools;
+        const riskLevel = urlObj.searchParams.get('riskLevel') || '';
+        const limitParam = urlObj.searchParams.get('limit');
+        const limit = limitParam ? Number(limitParam) : undefined;
+        const includeAllVersions = urlObj.searchParams.get('all') === 'true';
+        const searchFn = gatewayController?.searchTools || searchTools;
         if (typeof searchFn !== 'function') {
           throw createHttpError(503, '工具目录搜索服务未就绪');
         }
-        const result = await searchFn({ query, category, version });
+        const result = await searchFn({
+          studioRoot,
+          resourceRoot,
+          query,
+          category,
+          version,
+          riskLevel,
+          limit,
+          includeAllVersions,
+        });
         sendJson(res, 200, result);
         return true;
       }
@@ -621,7 +635,7 @@ export function createApiRouter(deps = {}) {
         if (!gatewayController || typeof gatewayController.listBlueprintTemplates !== 'function') {
           throw createHttpError(503, '工程蓝图模板服务未就绪');
         }
-        const result = await gatewayController.listBlueprintTemplates();
+        const result = await gatewayController.listBlueprintTemplates({ studioRoot, resourceRoot });
         sendJson(res, 200, Array.isArray(result) ? { ok: true, items: result } : result);
         return true;
       }

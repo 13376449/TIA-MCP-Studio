@@ -54,7 +54,10 @@ async function resolveDefaultDependencies({ studioRoot, resourceRoot, dataDir, c
     const gatewayMod = await import('../gateway/index.js');
     preflightScl = gatewayMod.preflightScl || null;
     preflightSource = gatewayMod.preflightSource || null;
-    searchTools = gatewayMod.searchTools || null;
+    searchTools =
+      typeof gatewayMod.searchTools === 'function'
+        ? (opts = {}) => gatewayMod.searchTools({ studioRoot, resourceRoot, ...opts })
+        : null;
     convertTableData = gatewayMod.convertTableData || null;
     if (typeof gatewayMod.createGatewayController === 'function') {
       gatewayController = gatewayMod.createGatewayController({
