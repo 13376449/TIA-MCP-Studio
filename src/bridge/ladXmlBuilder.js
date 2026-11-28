@@ -9,7 +9,7 @@ export const V16_LAD_PROFILE = Object.freeze({
     'Contact', 'Coil', 'SCoil', 'RCoil', 'O', 'PBox', 'NBox',
     'TON', 'TOF', 'TP', 'CTU', 'CTD', 'CTUD',
     'Eq', 'Ne', 'Gt', 'Ge', 'Lt', 'Le', 'Move', 'Convert', 'Add', 'Sub', 'Mul', 'Div', 'Calc'
-  ].map((op) => [op, ['TON', 'TOF', 'TP', 'CTU', 'CTD', 'CTUD'].includes(op) ? '1.0' : null]))),
+  ].map((op) => [op, ['TON', 'TOF', 'TP', 'CTU'].includes(op) ? '1.0' : null]))),
   iecPins: Object.freeze({
     TON: Object.freeze({ enter: 'IN', leave: 'Q', inputs: 'PT', outputs: 'Q ET' }),
     TOF: Object.freeze({ enter: 'IN', leave: 'Q', inputs: 'PT', outputs: 'Q ET' }),
@@ -38,8 +38,17 @@ const template = (Name, Type, value) => element('TemplateValue', { Name, Type },
 const equality = new Set(['Eq', 'Ne', 'Gt', 'Ge', 'Lt', 'Le']);
 const boxOps = new Set(['Move', 'Convert', 'Add', 'Sub', 'Mul', 'Div', 'Calc']);
 const scope = { local: 'LocalVariable', global: 'GlobalVariable' };
+const fbInstanceSections = new Set(['Input', 'Output', 'InOut', 'Static']);
+const timerMembers = [['PT', 'Time'], ['ET', 'Time'], ['IN', 'Bool'], ['Q', 'Bool']];
+const iecStaticMembers = new Map([
+  ['TON_TIME', timerMembers], ['TOF_TIME', timerMembers], ['TP_TIME', timerMembers],
+  ['CTU_INT', ['CU', 'CD', 'R', 'LD', 'QU', 'QD'].map((name) => [name, 'Bool'])
+    .concat([['PV', 'Int'], ['CV', 'Int']])]
+]);
 
-function buildNetwork(rung, profile, nextUid, members) {
+function buildNetwork(rung, profile, members) {
+  let uid = 20;
+  const nextUid = () => ++uid;
   const accesses = [];
   const parts = [];
   const wires = new Map();
@@ -169,7 +178,6 @@ function buildNetwork(rung, profile, nextUid, members) {
           else input(parameter.name, parameter.value);
         }
         if (node.eno) output('eno', node.eno);
-        optionalOutputs.add(pin(uid, 'eno'));
       }
       connect(source, pin(uid, entry));
       source = exit === null ? null : pin(uid, exit);
@@ -200,9 +208,7 @@ export function buildLadBlockXml(spec, { profile = {}, culture = 'en-US' } = {})
     partVersions: { ...V16_LAD_PROFILE.partVersions, ...profile.partVersions },
     iecPins: { ...V16_LAD_PROFILE.iecPins, ...profile.iecPins }
   };
-  let uid = 20;
   let objectId = 0;
-  const nextUid = () => ++uid;
   const nextId = () => (objectId++).toString(16).toUpperCase();
   const multilingual = (composition, text) =>
     element('MultilingualText', { ID: nextId(), CompositionName: composition },
@@ -215,14 +221,42 @@ export function buildLadBlockXml(spec, { profile = {}, culture = 'en-US' } = {})
   const iface = spec.interface ?? {};
   const members = new Map(Object.values(iface).flat().map(({ name: memberName }) =>
     [memberName.toUpperCase(), memberName]));
+  function interfaceMember(memberSpec, ownerSection) {
+    const fbInstanceMember = blockType === 'FB' && fbInstanceSections.has(ownerSection);
+    const iecMembers = ownerSection === 'Static' ? iecStaticMembers.get(memberSpec.dataType.toUpperCase()) : undefined;
+    const attributes = {
+      Name: memberSpec.name,
+      Datatype: memberSpec.dataType,
+      Version: memberSpec.version ?? (iecMembers ? '1.0' : undefined),
+      Remanence: memberSpec.remanence ?? (fbInstanceMember && !memberSpec.dataType.startsWith('"')
+        ? 'NonRetain' : undefined),
+      Accessibility: memberSpec.accessibility ?? (ownerSection ? 'Public' : undefined)
+    };
+    const memberFlags = [
+      ['ExternalAccessible', memberSpec.externalAccessible ?? (fbInstanceMember ? true : undefined)],
+      ['ExternalVisible', memberSpec.externalVisible ?? (fbInstanceMember ? true : undefined)],
+      ['ExternalWritable', memberSpec.externalWritable ?? (fbInstanceMember ? true : undefined)],
+      ['SetPoint', memberSpec.setPoint ?? (ownerSection === 'Static' ? false : undefined)]
+    ].filter(([, value]) => value !== undefined);
+    const defaultSections = iecMembers ? [{ name: 'None', members: iecMembers.map(([name, dataType]) => ({ name, dataType })) }] : [];
+    const nestedSections = (memberSpec.sections ?? defaultSections).map((section) =>
+      element('Section', { Name: section.name },
+        section.members.map((nestedMember) => interfaceMember(nestedMember)).join(''))).join('');
+    let content = memberFlags.length ? element('AttributeList', {}, memberFlags.map(([name, value]) =>
+      element('BooleanAttribute', { Name: name, SystemDefined: true }, value)).join('')) : '';
+    if (nestedSections) content += element('Sections', {}, nestedSections);
+    if (memberSpec.startValue !== undefined) content += valueElement('StartValue', memberSpec.startValue);
+    if (memberSpec.comment !== undefined) {
+      content += element('Comment', {}, element('MultiLanguageText', { Lang: culture }, escapeXml(memberSpec.comment)));
+    }
+    return element('Member', attributes, content);
+  }
+
   const sections = LAD_INTERFACE_SECTIONS[blockType].map((section) => {
     const declarations = iface[section]?.length ? iface[section]
       : section === 'Return' ? [{ name: 'Ret_Val', dataType: 'Void' }] : [];
     return element('Section', { Name: section }, declarations.map((member) =>
-      element('Member', { Name: member.name, Datatype: member.dataType, Version: member.version },
-        (member.comment === undefined ? '' : element('Comment', {},
-          element('MultiLanguageText', { Lang: culture }, escapeXml(member.comment)))) +
-        (member.startValue === undefined ? '' : valueElement('StartValue', member.startValue)))).join(''));
+      interfaceMember(member, section)).join(''));
   }).join('');
 
   const fields = element('AttributeList', {},
@@ -240,7 +274,7 @@ export function buildLadBlockXml(spec, { profile = {}, culture = 'en-US' } = {})
   const networks = spec.networks.map((network) =>
     element('SW.Blocks.CompileUnit', { ID: nextId(), CompositionName: 'CompileUnits' },
       element('AttributeList', {},
-        element('NetworkSource', {}, buildNetwork(network.rung, configuration, nextUid, members)) +
+        element('NetworkSource', {}, buildNetwork(network.rung, configuration, members)) +
         valueElement('ProgrammingLanguage', 'LAD')) +
       element('ObjectList', {}, multilingual('Comment', network.comment ?? '') +
         multilingual('Title', network.title ?? '')))).join('');

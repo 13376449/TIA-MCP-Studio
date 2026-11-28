@@ -1,7 +1,7 @@
 const identifierPattern = '^[\\p{L}_][\\p{L}\\p{M}\\p{N}_]{0,124}$';
-const dataTypePattern = '^[\\p{L}_][\\p{L}\\p{M}\\p{N}_.]*(?:\\[\\d+\\])?$';
 const identifier = { type: 'string', pattern: identifierPattern };
-const dataType = { type: 'string', pattern: dataTypePattern };
+const dataTypeNamePattern = '[\\p{L}_][\\p{L}\\p{M}\\p{N}_.]*(?:\\[\\d+\\])?';
+const dataType = { type: 'string', pattern: '^' + dataTypeNamePattern + '$' };
 const string = { type: 'string' };
 const boolean = { type: 'boolean' };
 const enumOf = (...values) => ({ enum: values });
@@ -85,8 +85,12 @@ const instructions = {
 };
 
 const member = object({
-  name: identifier, dataType, version: { type: 'string', pattern: '^\\d+(?:\\.\\d+)+$' },
-  startValue: string, comment: string
+  name: identifier, dataType: { type: 'string', pattern: '^(?:"[^"<>]+"|' + dataTypeNamePattern + ')$' },
+  version: { type: 'string', pattern: '^\\d+(?:\\.\\d+)+$' },
+  startValue: string, comment: string, remanence: enumOf('NonRetain', 'Retain'),
+  accessibility: enumOf('Public', 'Private'),
+  externalAccessible: boolean, externalVisible: boolean, externalWritable: boolean, setPoint: boolean,
+  sections: array(ref('memberSection'))
 }, ['name', 'dataType']);
 
 export const LAD_BLOCK_SCHEMA = {
@@ -147,6 +151,8 @@ export const LAD_BLOCK_SCHEMA = {
     node: { oneOf: Object.keys(instructions).map((op) => ref('op_' + op)) },
     series: array(ref('node'), 1),
     network: object({ title: string, comment: string, rung: ref('series') }, ['rung']),
+    member,
+    memberSection: object({ name: identifier, members: array(ref('member')) }, ['name', 'members']),
     ...Object.fromEntries(Object.entries(instructions).map(([op, schema]) => ['op_' + op, schema]))
   }
 };
@@ -279,7 +285,7 @@ export function validateLadBlockSpec(spec) {
       fail(path, 'Local instance must reference a declared FB Static member');
       return;
     }
-    const type = canonical(memberSpec.dataType);
+    const type = canonical(node.op === 'FB' ? memberSpec.dataType.replace(/^"|"$/g, '') : memberSpec.dataType);
     const timeType = canonical(node.timeType ?? 'Time');
     const valueType = canonical(node.valueType ?? 'Int');
     let expected = [canonical(node.name ?? node.op)];

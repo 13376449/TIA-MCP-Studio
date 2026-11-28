@@ -131,3 +131,42 @@ test('handles empty and malformed values without throwing or claiming unreadable
   }
   assert.equal(parseCompileDiagnostics({ ErrorCount: 1, State: 'Failed' }).compiledOk, false);
 });
+
+test('uses State for its own diagnostic and result without inheriting its severity', () => {
+  const result = parseCompileDiagnostics({
+    State: 'Error', Message: 'Compilation failed',
+    Messages: [{ Text: 'Warning: unused operand' }, { Text: 'Info: compilation started' }]
+  });
+  assert.deepEqual(result.diagnostics.map(({ severity }) => severity), ['warning', 'info', 'error']);
+  assert.equal(result.errorCount, 1);
+  assert.equal(result.compiledOk, false);
+});
+
+test('keeps text-only diagnostics and applies prefixes before inherited severity', () => {
+  const result = parseCompileDiagnostics({
+    State: 'Success', Messages: [
+      { Text: 'Warning: unused variable' },
+      { Message: 'Compilation started' },
+      { Severity: 'Info', Messages: [{ Text: '[Error] undefined symbol' }] }
+    ]
+  });
+  assert.deepEqual(result.diagnostics.map(({ severity, message }) => [severity, message]), [
+    ['warning', 'Warning: unused variable'], ['info', 'Compilation started'],
+    ['error', '[Error] undefined symbol']
+  ]);
+  assert.equal(result.compiledOk, false);
+});
+
+test('requires positive evidence of success for empty, malformed or circular containers', () => {
+  const circular = { Messages: [] };
+  circular.Messages.push(circular);
+  for (const input of [circular, { Messages: [] }, { Messages: 42 },
+    { State: 'Unknown', ErrorCount: 0, Messages: [{}] }, { ErrorCount: [1] }]) {
+    assert.deepEqual(parseCompileDiagnostics(input), {
+      errorCount: 0, warningCount: 0, infoCount: 0, compiledOk: null, diagnostics: []
+    });
+  }
+  assert.equal(parseCompileDiagnostics({ Success: true, Messages: [] }).compiledOk, true);
+  assert.equal(parseCompileDiagnostics({ Messages: [{ Text: 'Info: compile finished' }] }).compiledOk, true);
+  assert.equal(parseCompileDiagnostics({ ErrorCount: 1, Messages: [] }).compiledOk, false);
+});

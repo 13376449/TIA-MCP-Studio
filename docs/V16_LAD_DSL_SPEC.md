@@ -15,7 +15,7 @@ SimaticML for valid input.
 | `name`, `number` | Symbolic block name and integer block number from 1 to 65535. Device-specific number limits still apply. |
 | `title`, `comment` | Optional text |
 | `attributes` | Optional `memoryLayout` (`Optimized` or `Standard`), `iecCheck`, `setENOAutomatically`, `author`, `family`, `headerVersion`, and OB-only `secondaryType` (default `ProgramCycle`) |
-| `interface` | Optional section map. A member has `name`, `dataType`, and optional `version`, `startValue`, and `comment`. |
+| `interface` | Optional section map. A member has `name` and `dataType`. Optional fields are `version`, `startValue`, `comment`, `remanence` (`NonRetain` or `Retain`), `accessibility` (`Public` or `Private`), `externalAccessible`, `externalVisible`, `externalWritable`, `setPoint`, and `sections`. |
 | `networks` | Ordered non-empty array of objects with a required `rung` and optional `title` and `comment` |
 
 OB accepts `Temp` and `Constant`. FB accepts `Input`, `Output`, `InOut`,
@@ -70,13 +70,23 @@ following instruction receives `Q` or `QU`. An IEC `instance` is
 `{ "scope": "local", "name": "Timer" }` for an FB Static member or
 `{ "scope": "global", "name": "Timer_DB" }` for a project DB. The Static
 declaration must match the instruction or the equivalent generic IEC type,
-such as `TON_TIME` or `IEC_TIMER`. For an FB call, use the callee's type
-for the Static member. The builder emits references to external DBs and blocks.
+such as `TON_TIME` or `IEC_TIMER`. In FB Static, `TON_TIME`, `TOF_TIME`,
+`TP_TIME`, and `CTU_INT` default to member version `1.0` and have an
+auto-generated `None` section with the native IEC members. Set
+`remanence: "Retain"` explicitly when the value should survive a restart.
+An explicit `sections` array of `{ name, members }` entries overrides the
+default nested interface.
+
+For a local FB call, use the quoted callee datatype (for example,
+`"\"Golden_Helper_FB\""` in JSON) and use `sections` to declare the callee's
+nested interface. Unquoted callee datatypes remain accepted. The builder
+emits references to external DBs and blocks.
 
 Call parameters have `name`, `section` (`Input`, `Output`, `InOut`, or
 FC-only `Return`), `dataType`, and an optional `value`. `InOut` requires
 a writable value. `EN` connects to the preceding rung power flow and `ENO`
 can feed both the following instruction and an explicit `eno` destination.
+A call with neither omits the `eno` wire.
 FC return parameters use the name `Ret_Val`.
 
 ```json
@@ -110,11 +120,28 @@ FC return parameters use the name `Ret_Val`.
 `V16_LAD_PROFILE` supplies the Engineering version, interface and FlgNet
 namespaces, IEC pin names, and per-instruction `Part.Version` values. Override
 one or more fields with `buildLadBlockXml(spec, { profile, culture })` to test
-an export variant. Network UIds are decimal and document object IDs are
-hexadecimal. Branch merges use `O` and `Card`. Terminal output branches share
-their upstream wire. XML text and attributes are escaped.
+an export variant. Decimal UIds restart at `21` in each FlgNet. Document
+object IDs are hexadecimal. XML text and attributes are escaped.
 
-The initial profile uses the checked-in SimaticML schemas and newer
-export recipes. V16 import and compile still need validation against V16
-exports of the namespaces, IEC versions and optional pins, PBox/NBox,
-arithmetic ENO and Calculate, and FC/FB call parameters and instances.
+The offline tests compare the interfaces and all 18 networks from the
+[V16 native FC and FB exports](fixtures/v16-lad/README.md). The fixtures confirm
+`V16` and `/v4` namespaces for `Interface/Sections` and `FlgNet`. They also
+confirm `Part.Version="1.0"` for `TON`, `TOF`, `TP`, and `CTU`, and no
+`Part.Version` for the other sampled instructions.
+
+- Branch merges use `O` and `Card`, and terminal parallel coils share their
+  upstream wire. `PBox` and `NBox` follow a contact and have a separate `bit` wire.
+- The timer networks use a local Static instance, a typed `PT` constant,
+  and `OpenCon` for unused `ET`. The `CTU` network connects `PV` and `CV` to
+  variables, and `Q` to a coil.
+- The standalone arithmetic and conversion boxes set `DisabledENO="true"`.
+  `Calc` emits `Equation` before its `Card` and `SrcType` template values.
+- The standalone FC and FB calls use `CallInfo`, a named `en` pin, and
+  named parameter wires. The local FB call includes its Static instance.
+
+The original fixtures were reimported and compiled in V16 with zero errors
+and warnings. The generated XML was compared offline. `CTD` and `CTUD`
+default to no `Part.Version` and lack native samples. Other cases outside the
+fixtures include global instance DBs, nested intermediate `O` merges,
+connected call and arithmetic ENO, and the remaining comparison and
+arithmetic instructions.

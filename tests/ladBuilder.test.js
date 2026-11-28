@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { LAD_BLOCK_SCHEMA, validateLadBlockSpec } from '../src/bridge/ladSpec.js';
 import { buildLadBlockXml, V16_LAD_PROFILE } from '../src/bridge/ladXmlBuilder.js';
 
@@ -39,10 +40,15 @@ test('exports a recursive JSON Schema and deterministic XML with separate ID dom
   assert.match(xml, /A &lt; B &amp; C &gt; D -- &#10;/);
   assert.doesNotMatch(xml, /<!--/);
   assert.equal((xml.match(/<ProgrammingLanguage>LAD<\/ProgrammingLanguage>/g) ?? []).length, 3);
-  const definitions = [...xml.matchAll(/<(?:Access|Part|Wire|Call|Instance|OpenCon)\b[^>]*? UId="(\d+)"/g)]
-    .map((match) => match[1]);
-  assert.equal(new Set(definitions).size, definitions.length);
-  for (const [, id] of xml.matchAll(/<(?:NameCon|IdentCon) UId="(\d+)"/g)) assert.ok(definitions.includes(id));
+  for (const [network] of xml.matchAll(/<FlgNet\b.*?<\/FlgNet>/g)) {
+    const definitions = [...network.matchAll(/<(?:Access|Part|Wire|Call|Instance|OpenCon)\b[^>]*? UId="(\d+)"/g)]
+      .map((match) => Number(match[1]));
+    assert.equal(Math.min(...definitions), 21);
+    assert.equal(new Set(definitions).size, definitions.length);
+    for (const [, id] of network.matchAll(/<(?:NameCon|IdentCon) UId="(\d+)"/g)) {
+      assert.ok(definitions.includes(Number(id)));
+    }
+  }
 });
 
 test('builds start/stop, nested interlocks and parallel coil outputs', () => {
@@ -91,8 +97,8 @@ test('builds IEC timers with FB static and global instances', () => {
       [{ op: 'TP', instance: db('PulseDelay'), PT: lit('Time', 'T#4s'), Q: local('Done') }]
     ),
     blockType: 'FB',
-    interface: { Static: [{ name: 'Timer', dataType: 'TON_TIME', version: '1.0' }],
-      Output: [{ name: 'Done', dataType: 'Bool' }] }
+    interface: { Static: [{ name: 'Timer', dataType: 'TON_TIME', version: '1.0', comment: 'On & delay' }],
+      Output: [{ name: 'Done', dataType: 'Bool', startValue: 'false', externalWritable: false }] }
   };
   const xml = buildLadBlockXml(spec, { profile: { partVersions: { TP: '2.0' } } });
   assert.match(xml, /<Section Name="Static"><Member Name="Timer" Datatype="TON_TIME" Version="1.0"/);
@@ -100,6 +106,8 @@ test('builds IEC timers with FB static and global instances', () => {
   assert.match(xml, /<Instance Scope="GlobalVariable" UId="\d+"><Component Name="OffDelay"/);
   assert.match(xml, /<Part Name="TOF" Version="1.0"/);
   assert.match(xml, /<Part Name="TP" Version="2.0"/);
+  assert.match(xml, /<Comment><MultiLanguageText Lang="en-US">On &amp; delay<\/MultiLanguageText><\/Comment>/);
+  assert.match(xml, /<BooleanAttribute Name="ExternalWritable" SystemDefined="true">false<\/BooleanAttribute><\/AttributeList><StartValue>false<\/StartValue>/);
   assert.match(xml, /Scope="TypedConstant"[^>]*><Constant><ConstantValue>T#1s/);
   assert.ok(wireElements(xml).includes(pin(ids(xml, 'TON')[0], 'Q') + pin(ids(xml, 'Coil')[0], 'in')));
   assert.ok(wireElements(xml).some((wire) => wire.startsWith(pin(ids(xml, 'TON')[0], 'ET') + '<OpenCon')));
@@ -113,12 +121,13 @@ test('builds CTU, CTD, CTUD and fans out QU through one wire', () => {
     [{ ...common, op: 'CTUD', R: global('Reset'), LD: global('Load'), CD: global('Down'),
       QU: global('UpDone'), QD: global('DownDone'), CV: global('Count') }, coil(global('UpLamp'))]
   ));
-  const [uid] = ids(xml, 'CTUD');
+  const networks = [...xml.matchAll(/<FlgNet\b.*?<\/FlgNet>/g)].map(([network]) => network);
+  const [uid] = ids(networks[2], 'CTUD');
   const source = pin(uid, 'QU');
-  const wires = wireElements(xml);
+  const wires = wireElements(networks[2]);
   assert.deepEqual(wires.filter((wire) => wire.startsWith(source)).length, 1);
   assert.match(wires.find((wire) => wire.startsWith(source)), /IdentCon.+Name="in"/);
-  assert.ok(wires.includes('<Powerrail />' + pin(ids(xml, 'CTD')[0], 'CD')));
+  assert.ok(wireElements(networks[1]).includes('<Powerrail />' + pin(ids(networks[1], 'CTD')[0], 'CD')));
 });
 
 test('emits comparison pins and uses box ENO across parallel branches that rejoin', () => {
@@ -185,7 +194,9 @@ test('maps FC and FB parameters, EN/ENO, static FB instances and global instance
   assert.match(xml, /BlockType="FB"><Instance Scope="LocalVariable"[^>]*><Component Name="Child"/);
   assert.match(xml, /BlockType="FB"><Instance Scope="GlobalVariable"[^>]*><Component Name="Child_DB"/);
   const [fc, fb] = [...xml.matchAll(/<Call UId="(\d+)"/g)].map((match) => match[1]);
-  assert.ok(wireElements(xml).some((wire) => wire.startsWith(pin(fc, 'eno')) && wire.endsWith(pin(fb, 'en'))));
+  const enoWire = wireElements(xml).find((wire) => wire.startsWith(pin(fc, 'eno')));
+  assert.match(enoWire, /<IdentCon UId="\d+" \/>/);
+  assert.ok(enoWire.endsWith(pin(fb, 'en')));
 });
 
 test('rejects invalid shape, symbols, types, instance placement and topology', () => {
@@ -221,4 +232,121 @@ test('rejects invalid shape, symbols, types, instance placement and topology', (
     assert.ok(validation.errors.some((error) => error.message.includes(message)), JSON.stringify(validation.errors));
     assert.throws(() => buildLadBlockXml(spec), TypeError);
   }
+});
+
+const fixture = (name) => readFileSync(new URL('../docs/fixtures/v16-lad/' + name + '.xml', import.meta.url), 'utf8');
+const compactXml = (xml) => xml.replace(/>\s+</g, '><').replace(/\s*\/>/g, ' />');
+const declare = (dataType, names) => names.split(' ').map((name) => ({ name, dataType }));
+
+function networkContract(network) {
+  const contents = network.match(/<Parts>(.*?)<\/Parts>/)[1];
+  const points = new Map();
+  const parts = [];
+  // Access order and UId allocation vary between exporters. Resolve wires to symbols and named pins.
+  for (const [tag, type] of contents.matchAll(/<(Access|Part|Call)\b[^>]*?(?:\/>|>.*?<\/\1>)/g)) {
+    const uid = tag.match(/ UId="(\d+)"/)[1];
+    const value = tag.replace(/ UId="\d+"/g, '');
+    if (type === 'Access') points.set(uid, value);
+    else {
+      points.set(uid, `${type} ${parts.length}`);
+      parts.push(value);
+    }
+  }
+  const wires = wireElements(network).map((wire) => {
+    const [source, ...destinations] = [...wire.matchAll(/<(NameCon|IdentCon|OpenCon|Powerrail)\b[^>]*\/>/g)]
+      .map(([tag, type]) => {
+        if (type === 'Powerrail' || type === 'OpenCon') return type;
+        const uid = tag.match(/ UId="(\d+)"/)[1];
+        assert.ok(points.has(uid), `Unknown ${type} UId ${uid}`);
+        return type === 'IdentCon' ? points.get(uid) : points.get(uid) + '.' + tag.match(/ Name="([^"]+)"/)[1];
+      });
+    return JSON.stringify([source, ...destinations.sort()]);
+  }).sort();
+  return { parts, wires };
+}
+
+function assertFixtureContract(spec) {
+  const expected = compactXml(fixture(spec.name));
+  const actual = compactXml(buildLadBlockXml(spec));
+  for (const pattern of [/<Engineering [^>]+>/, /<Interface>.*?<\/Interface>/]) {
+    assert.equal(actual.match(pattern)?.[0], expected.match(pattern)?.[0]);
+  }
+  const networks = (xml) => [...xml.matchAll(/<FlgNet\b.*?<\/FlgNet>/g)].map(([network]) => network);
+  const expectedNetworks = networks(expected);
+  const actualNetworks = networks(actual);
+  assert.equal(actualNetworks.length, expectedNetworks.length);
+  for (const [index, network] of actualNetworks.entries()) {
+    const original = expectedNetworks[index];
+    assert.equal(network.match(/^<FlgNet[^>]+>/)[0], original.match(/^<FlgNet[^>]+>/)[0]);
+    assert.equal(Math.min(...[...network.matchAll(/ UId="(\d+)"/g)].map((match) => Number(match[1]))),
+      Math.min(...[...original.matchAll(/ UId="(\d+)"/g)].map((match) => Number(match[1]))));
+    assert.deepEqual(networkContract(network), networkContract(original), `Network ${index + 1}`);
+  }
+}
+
+const fcInterface = {
+  Input: [...declare('Bool', 'A B C'), ...declare('Int', 'X Y')],
+  Output: [...declare('Bool', 'BranchA BranchB Equals Greater'),
+    ...declare('Int', 'Sum Difference Computed Copied'), ...declare('Real', 'AsReal')]
+};
+
+test('matches the native V16 FC interface, parts and wiring for all eight networks', () => {
+  const x = local('X');
+  const y = local('Y');
+  const spec = block(
+    [parallel([contact(local('A')), { op: 'Negated', operand: local('B') }], [contact(local('C'))]),
+      parallel([coil(local('BranchA'))], [coil(local('BranchB'))])],
+    [{ op: 'Eq', dataType: 'Int', in1: x, in2: y }, coil(local('Equals'))],
+    [{ op: 'Gt', dataType: 'Int', in1: x, in2: y }, coil(local('Greater'))],
+    [{ op: 'Add', dataType: 'Int', inputs: [x, y], out: local('Sum') }],
+    [{ op: 'Sub', dataType: 'Int', inputs: [x, y], out: local('Difference') }],
+    [{ op: 'Calc', dataType: 'Int', inputs: [x, y], out: local('Computed'), equation: 'IN1 + IN2' }],
+    [{ op: 'Move', in: x, outputs: [local('Copied')] }],
+    [{ op: 'Convert', srcType: 'Int', destType: 'Real', in: x, out: local('AsReal') }]
+  );
+  assertFixtureContract({ ...spec, name: 'Golden_FC_LAD', interface: fcInterface });
+});
+
+test('matches the native V16 FB interface, parts and wiring for all ten networks', () => {
+  const instance = (name) => ({ scope: 'local', name });
+  const parameter = (name, section, dataType, binding = name) => ({ name, section, dataType, value: local(binding) });
+  const helperInput = declare('Int', 'ValueIn');
+  const helperOutput = declare('Int', 'ValueOut');
+  const spec = block(
+    [contact(local('Trigger')), coil(local('Latched'), 'SCoil')],
+    [contact(local('Reset')), coil(local('Latched'), 'RCoil')],
+    [{ op: 'PBox', operand: local('Trigger'), bit: local('RiseMemory') }, coil(local('Rise'))],
+    [{ op: 'NBox', operand: local('Trigger'), bit: local('FallMemory') }, coil(local('Fall'))],
+    ...[['TON', 'DelayOn', 'TonQ'], ['TOF', 'DelayOff', 'TofQ'], ['TP', 'PulseTime', 'TpQ']].map(
+      ([op, name, result]) => [contact(local('Trigger')),
+        { op, instance: instance(name), PT: lit('Time', 'T#250ms') }, coil(local(result))]),
+    [contact(local('Trigger')), { op: 'CTU', instance: instance('Counter'), R: local('Reset'),
+      PV: local('Y'), CV: local('CurrentCount') }, coil(local('CountQ'))],
+    [{ op: 'FC', name: 'Golden_FC_LAD', parameters: [
+      ...fcInterface.Input.map(({ name, dataType }) => parameter(name, 'Input', dataType,
+        { A: 'Trigger', B: 'Reset', C: 'Trigger' }[name] ?? name)),
+      ...fcInterface.Output.map(({ name, dataType }) => parameter(name, 'Output', dataType,
+        name === 'Sum' ? 'FcResult' : 'Fc' + name))
+    ] }],
+    [{ op: 'FB', name: 'Golden_Helper_FB', instance: instance('Helper'), parameters: [
+      parameter('ValueIn', 'Input', 'Int', 'X'), parameter('ValueOut', 'Output', 'Int', 'FbResult')
+    ] }]
+  );
+  assertFixtureContract({
+    ...spec, blockType: 'FB', name: 'Golden_FB_LAD', interface: {
+      Input: [...declare('Bool', 'Trigger Reset'), ...declare('Int', 'X Y')],
+      Output: [...declare('Bool', 'Latched Rise Fall TonQ TofQ TpQ CountQ'), ...declare('Int', 'CurrentCount FcResult FbResult')],
+      Static: [
+        ...declare('Bool', 'RiseMemory FallMemory'), ...declare('TON_TIME', 'DelayOn'),
+        ...declare('TOF_TIME', 'DelayOff'), ...declare('TP_TIME', 'PulseTime'),
+        { name: 'Counter', dataType: 'CTU_INT', remanence: 'Retain' },
+        { name: 'Helper', dataType: '"Golden_Helper_FB"', sections: [
+          { name: 'Input', members: helperInput }, { name: 'Output', members: helperOutput },
+          { name: 'InOut', members: [] }, { name: 'Static', members: [] }
+        ] },
+        ...declare('Bool', 'FcBranchA FcBranchB FcEquals FcGreater'),
+        ...declare('Int', 'FcDifference FcComputed FcCopied'), ...declare('Real', 'FcAsReal')
+      ]
+    }
+  });
 });

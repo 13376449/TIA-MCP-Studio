@@ -6,6 +6,8 @@ const SEVERITIES = new Map([
 const SEVERITY_COUNTS = ['errorCount', 'warningCount', 'infoCount'];
 const MESSAGE_KEYS = ['Message', 'Text', 'Description', 'MessageText', 'AdditionalInformation', 'Information'];
 const CHILD_KEYS = ['Messages', 'SubMessages', 'Children', 'Diagnostics', 'Items', 'Results', 'Errors', 'Warnings', 'Infos'];
+const SEVERITY_KEYS = ['Severity', 'Level', 'MessageType', 'Kind'];
+const MESSAGE_PREFIX = /^\s*(?:\[(Error|Warning|Info)\]|\b(Error|Warning|Info)\b(?:\s+[^\s:]+)*\s*[:\-])\s*(.*)$/i;
 const CATEGORY_HINTS = [
   {
     category: 'syntax',
@@ -128,6 +130,7 @@ function codeOf(item, message) {
 }
 
 function numericCount(value) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return undefined;
   const number = typeof value === 'number' ? value : Number(value);
   return Number.isSafeInteger(number) && number >= 0 ? number : undefined;
 }
@@ -143,7 +146,7 @@ export function parseCompileDiagnostics(rawResult) {
     const lines = rawResult.split(/\r?\n/).filter(Boolean);
     const diagnostics = [];
     for (const line of lines) {
-      const match = line.match(/^\s*(?:\[(Error|Warning|Info)\]|\b(Error|Warning|Info)\b(?:\s+[^\s:]+)*\s*[:\-])\s*(.*)$/i);
+      const match = line.match(MESSAGE_PREFIX);
       if (!match) continue;
       const message = compact(match[3] || line);
       const severity = severityOf(match[1] || match[2]);
@@ -161,8 +164,7 @@ export function parseCompileDiagnostics(rawResult) {
   const diagnostics = [];
   const visited = new Set();
   const metadata = {
-    hasMessageContainer: false,
-    hasState: false,
+    successState: false,
     failureState: false,
     counts: { errorCount: undefined, warningCount: undefined, infoCount: undefined }
   };
@@ -174,27 +176,21 @@ export function parseCompileDiagnostics(rawResult) {
       for (const child of node) collectMetadata(child);
       return;
     }
-    for (const key of CHILD_KEYS) {
-      const child = getValue(node, [key]);
-      if (child === undefined) continue;
-      metadata.hasMessageContainer = true;
-      collectMetadata(child);
-    }
     for (const count of SEVERITY_COUNTS) {
       const alternate = count === 'errorCount' ? ['ErrorsCount'] : count === 'warningCount' ? ['WarningsCount'] : ['InfoCount', 'InformationCount'];
       const number = numericCount(getValue(node, [count, ...alternate]));
       if (number !== undefined) metadata.counts[count] = Math.max(metadata.counts[count] ?? 0, number);
     }
     const state = getValue(node, ['State', 'Status', 'Succeeded', 'Success']);
-    if (state !== undefined) {
-      metadata.hasState = true;
-      if ((typeof state === 'boolean' && state === false) ||
-        /fail|error|abort|not.?success/i.test(String(state))) metadata.failureState = true;
+    if (state === true || (typeof state === 'string' &&
+      /^(?:success(?:ful)?|succeeded)(?:[\s_-]*with[\s_-]*warnings?)?$/i.test(state.trim()))) {
+      metadata.successState = true;
     }
-    const knownChildren = new Set(CHILD_KEYS.map((key) => key.toLowerCase()));
-    for (const [key, child] of Object.entries(node)) {
-      if (!knownChildren.has(key.toLowerCase()) && child && typeof child === 'object') collectMetadata(child);
+    if (state === false || (typeof state === 'string' &&
+      /fail|error|abort|not.?success/i.test(state))) {
+      metadata.failureState = true;
     }
+    for (const child of Object.values(node)) collectMetadata(child);
   }
   collectMetadata(rawResult);
 
@@ -205,8 +201,8 @@ export function parseCompileDiagnostics(rawResult) {
       for (const child of node) walk(child, inheritedSeverity, inheritedTarget, inheritedLocation);
       return;
     }
-    const severityKeys = ['Severity', 'Level', 'MessageType', 'Kind', 'State'];
-    const inherited = severityOf(getValue(node, severityKeys)) ?? inheritedSeverity;
+    const ownSeverity = severityOf(getValue(node, SEVERITY_KEYS));
+    const inherited = ownSeverity ?? inheritedSeverity;
     const nodeTarget = scalar(getValue(node, [
       'Target', 'ObjectName', 'BlockName', 'ScreenName', 'Block', 'Screen', 'Path'
     ])) ?? inheritedTarget;
@@ -234,8 +230,10 @@ export function parseCompileDiagnostics(rawResult) {
     }
     const messageValue = getValue(node, MESSAGE_KEYS);
     const message = scalar(messageValue);
-    const severity = severityOf(getValue(node, severityKeys)) ?? inherited;
-    if (!message || !severity) return;
+    if (!message) return;
+    const prefix = message.match(MESSAGE_PREFIX);
+    const severity = ownSeverity ?? severityOf(getValue(node, ['State'])) ??
+      severityOf(prefix?.[1] ?? prefix?.[2]) ?? inheritedSeverity ?? 'info';
 
     const parsedLocation = parseLocation(message);
     const mergedLocation = {
@@ -256,20 +254,11 @@ export function parseCompileDiagnostics(rawResult) {
   }
   walk(rawResult);
   const result = resultFromDiagnostics(deduplicate(diagnostics), null);
-  const explicitCounts = {
-    errorCount: numericCount(getValue(rawResult, ['ErrorCount', 'ErrorsCount'])),
-    warningCount: numericCount(getValue(rawResult, ['WarningCount', 'WarningsCount'])),
-    infoCount: numericCount(getValue(rawResult, ['InfoCount', 'InformationCount']))
-  };
-  for (const key of SEVERITY_COUNTS) {
-    if (explicitCounts[key] !== undefined) result[key] = Math.max(result[key], explicitCounts[key]);
-  }
   for (const key of SEVERITY_COUNTS) {
     if (metadata.counts[key] !== undefined) result[key] = Math.max(result[key], metadata.counts[key]);
   }
   if (result.errorCount > 0 || metadata.failureState) result.compiledOk = false;
-  else if (metadata.hasState || metadata.counts.errorCount !== undefined ||
-    metadata.hasMessageContainer || result.diagnostics.length > 0) result.compiledOk = true;
+  else if (metadata.successState || result.diagnostics.length > 0) result.compiledOk = true;
   else result.compiledOk = null;
   return result;
 }
