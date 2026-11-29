@@ -78,7 +78,7 @@ node scripts/test-v16-scaffold.mjs examples/v16-scaffold.json --apply
 | `bridge_session_status` | `version` | 返回 `active`、`workerPid`、`portalId` 和 `projectPath` |
 | `bridge_session_close` | `version` | 释放常驻实例并返回关闭后的会话状态。需要保留修改时，先用 `bridge_save_project` 保存 |
 | `bridge_build_and_import_scl` | `sourcePath` 或 `content`，可选 `plcName`、`dryRun`、`save` | 预检、生成或覆写块并编译。`dryRun: true` 只做离线预检。返回 `preflight`、生成的 `blocks`、编译诊断和 `saved` |
-| `bridge_build_lad_block` | `spec`、可选 `plcName`、`dryRun`、`compile`、`save` | 默认返回离线 `validation`、`blockName` 和 `xmlContent`。真实执行返回 `stage`、`imported`、`compiled`、`saved` 和编译诊断 |
+| `bridge_build_lad_block` | `spec` 的网络使用 `rung` 或 `rungText`，可选 `callInterfaces`、`plcName`、`dryRun`、`compile`、`save` | 预览返回 `validation`、`blockName`、`xmlContent` 和 `xmlValidation`。实际执行先校验 XML，再返回导入、保存与编译结果 |
 | `bridge_instantiate_lad_template` | `templateId`、`parameters`，或省略两者列举模板 | 预览返回块身份与原生 XML。真实执行导入、编译并按需保存 |
 | `bridge_patch_lad_block` | `operations`，离线用 `xmlContent`，真实执行用 `blockName` | 预览返回接口、网络、修改摘要及 XML。真实执行检查导出以来块是否有变化，再覆写、编译并按需保存 |
 | `bridge_get_tool_guide` | 可选 `toolName` | 返回 V16 选型和 42 项工具索引，或指定工具的参数说明和完整 JSON-RPC 请求 |

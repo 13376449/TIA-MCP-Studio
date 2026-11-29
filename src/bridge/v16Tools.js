@@ -24,6 +24,33 @@ const xml = {
   hmiName, sourcePath, content: describe(string, '完整的 V16 经典 HMI 原生 SimaticML XML。与 sourcePath 二选一。'),
 };
 const { $defs: ladDefinitions, $schema: ladSchemaVersion, ...ladSpec } = LAD_BLOCK_SCHEMA;
+const networkSchema = ladDefinitions.network;
+const ladToolDefinitions = {
+  ...ladDefinitions,
+  network: {
+    ...networkSchema,
+    required: [],
+    properties: {
+      ...networkSchema.properties,
+      rungText: describe({ ...string, minLength: 1 }, '梯级表达式，每个网络与 rung 二选一。例如 #Start & !#Stop -> Coil(#Run)。'),
+    },
+    oneOf: [{ required: ['rung'] }, { required: ['rungText'] }],
+  },
+};
+const callInterfaces = describe({
+  type: 'object',
+  propertyNames: { pattern: identifierPattern },
+  additionalProperties: {
+    type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['name', 'section', 'dataType'],
+      properties: {
+        name: describe({ ...string, pattern: identifierPattern }, '被调块的形参名称。'),
+        section: describe({ enum: ['Input', 'Output', 'InOut', 'Return'] }, '形参区段。Return 用于 FC 的 Ret_Val。'),
+        dataType: describe(LAD_BLOCK_SCHEMA.$defs.parameter.properties.dataType, '形参在被调块中声明的数据类型，例如 Int。'),
+      },
+    },
+  },
+}, '可选的 CallFC / CallFB 形参目录，键为被调用块名称，值为形参数组。省略时可在 rungText 内写 Pin:Type 或使用可推断的类型。');
 const hmiSpec = {
   type: 'object', additionalProperties: false, required: ['tagTable', 'screen'],
   properties: {
@@ -53,14 +80,17 @@ const definitions = [
     content: describe(string, '完整的 SCL 源码。通过 JSON 提交时使用正常的换行转义。与 sourcePath 二选一。'),
     dryRun: describe({ ...boolean, default: false }, 'true 只做离线预检，默认 false，实际生成并编译。'),
   }],
-  ['build_lad_block', 'write', '用 LAD 完整实现常规控制，如定时、计数、简单条件与子块调用。适用于没有现成模板的新块。', {
-    ...settings, plcName, spec: describe(ladSpec, 'LAD JSON DSL，包含块类型、块名、块号、接口和网络。'), dryRun, compile,
-  }, ['spec'], { $schema: ladSchemaVersion, $defs: ladDefinitions }],
+  ['build_lad_block', 'write', '用 LAD 完整实现常规控制。每个网络可用 JSON rung 或梯级 rungText，生成的 V16 SimaticML 在导入前离线校验。', {
+    ...settings, plcName, callInterfaces,
+    spec: describe(ladSpec, 'LAD 块定义，包含块类型、块名、块号、接口和网络。每个网络填写 rung 或 rungText。'),
+    dryRun, compile,
+  }, ['spec'], { $schema: ladSchemaVersion, $defs: ladToolDefinitions }],
   ['instantiate_lad_template', 'write', '基于 V16 原生 LAD 模板实现启保停、联锁、报警锁存复位或子块调用。省略模板 ID 可列出模板。', {
     ...settings, plcName, templateId, parameters, dryRun, compile,
   }],
   ['patch_lad_block', 'write', '按网络增量修改 V16 LAD 操作数、文字或追加标准网络，保留现有接线。', {
     ...settings, plcName, dryRun, compile,
+    validateXml: describe({ ...boolean, default: false }, 'true 对修改后的 XML 应用生成器所覆盖的 V16 XSD 规则。默认 false，以支持其他原生指令和扩展。'),
     blockName: describe(string, '实时修改必填，填写工程中的现有块名。离线时可省略。'),
     xmlContent: describe(string, '离线预览必填，填写完整 V16 原生导出 XML。实时修改时省略，由工具重新导出。'),
     operations: describe({
@@ -111,7 +141,7 @@ const nestedDescriptions = {
   bit: '边沿检测使用的可写 Bool 存储位。',
   scope: '操作数或实例的作用域，取值由对应对象的枚举定义。',
   path: '符号路径分段数组，例如 ["Machine", "Ready"]。',
-  area: '绝对地址存储区，例如 I、Q 或 M。',
+  area: '绝对地址存储区，Input、Output 或 Memory。',
   bitOffset: '字节内的位偏移，从 0 起。',
   attributes: '可选块属性，如访问布局、头部版本或 IEC 检查。',
   author: '块头作者文本。',

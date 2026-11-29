@@ -297,13 +297,15 @@ export function parseRungExpression(source, { interface: declarations = {}, call
 export function expandLadBlockSugar(spec, options = {}) {
   if (!Array.isArray(spec?.networks)) throw new TypeError('Expected a block with a networks array');
   return { ...spec, networks: spec.networks.map((network, index) => {
-    if (!Object.hasOwn(network, 'rungText')) return network;
-    if (Object.hasOwn(network, 'rung')) throw new TypeError('Network ' + (index + 1) + ' has both rung and rungText');
-    const { rungText, ...fields } = network;
+    if (!Object.hasOwn(network ?? {}, 'rungText')) return network;
+    const networkNumber = index + 1;
     try {
+      if (Object.hasOwn(network, 'rung')) throw new TypeError('has both rung and rungText');
+      const { rungText, ...fields } = network;
       return { ...fields, rung: parseRungExpression(rungText, { interface: spec.interface, ...options }) };
     } catch (error) {
-      error.message = 'Network ' + (index + 1) + ': ' + error.message;
+      error.network = networkNumber;
+      error.message = 'Network ' + networkNumber + ': ' + error.message;
       throw error;
     }
   }) };

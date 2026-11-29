@@ -2,6 +2,8 @@
 
 在网络中填写 `rungText`，再用 `expandLadBlockSugar(spec, options)` 展开为标准 LAD JSON。也可以把 `parseRungExpression(text, options)` 的返回值直接放进 `networks[].rung`。同一块可以混用 JSON 网络和文本网络，每个网络只能指定其中一种。
 
+通过 `bridge_build_lad_block` 调用时，工具自动展开梯级文本。`callInterfaces` 是与 `spec` 同级的可选参数。生成的 SimaticML 在导入前按工具覆盖的 V16 XSD 和拓扑规则校验，预览与实际执行返回 `xmlValidation`。通过 `bridge_get_tool_guide` 查询 `bridge_build_lad_block` 可复制完整 JSON-RPC 示例。 [MCP 工具手册](V16_MCP_TOOL_GUIDE.md#bridge_build_lad_block)
+
 ```js
 const spec = expandLadBlockSugar(program);
 const xml = buildLadBlockXml(spec, { validateXml: true });

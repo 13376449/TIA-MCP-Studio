@@ -28,7 +28,11 @@ decimal UIds with its connector references updated together.
 ## V16 MCP tool
 
 `bridge_build_lad_block` accepts this object as `spec`. The default call
-validates it offline and returns `validation` and `xmlContent`. Pass
+validates it offline and returns `validation`, `xmlContent` and
+`xmlValidation`. Each network may use the standard `rung` array or
+`rungText`. The optional tool argument `callInterfaces` supplies formal
+parameters for `CallFC` and `CallFB`. The tool expands text and checks the
+generated XML against the supported V16 XSD and topology rules. Pass
 `dryRun: false` to import into the V16 project. Specify `projectPath`
 or open the project with `bridge_session_start`. Use `plcName` to select
 a PLC when the project contains more than one.

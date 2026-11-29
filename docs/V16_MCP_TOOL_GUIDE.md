@@ -250,7 +250,8 @@ dryRun 默认 false。复杂代码应以完整 FB/FC 为单位。先检查预检
 | `useSession` | boolean | 可选 | `true` | `true` | 默认复用已打开的 V16 会话。false 使用单次 runner，须给出 projectPath。 |
 | `timeoutMs` | integer | 可选 | `120000` | `120000` | 单次 Openness 请求超时毫秒数，默认 120000。 |
 | `plcName` | string | 可选 | — | `"PLC_1"` | PLC 设备名或软件名，例如 PLC_1。工程仅有一台 PLC 时可省略。 |
-| `spec` | object | 必填 | — | 见请求示例 | LAD JSON DSL，包含块类型、块名、块号、接口和网络。 |
+| `spec` | object | 必填 | — | 见请求示例 | LAD 块定义，包含块类型、块名、块号、接口和网络。每个网络填写 JSON `rung` 或梯级 `rungText`。 |
+| `callInterfaces` | object | 可选 | — | `{"LadBatch2Core":[{"name":"ValueIn","section":"Input","dataType":"Int"}]}` | 以被调块名称为键。每个形参填写 `name`、`section` 和 `dataType`，供 `CallFC`／`CallFB` 解析。也可在表达式中显式写 `Pin:Type`。 |
 | `dryRun` | boolean | 可选 | `true` | `true` | 默认 true，仅离线校验和预览。false 实际修改工程。 |
 | `compile` | boolean | 可选 | `true` | `true` | 默认 true。false 跳过编译，且不可同时传 save:true。 |
 
@@ -375,13 +376,322 @@ dryRun 默认 false。复杂代码应以完整 FB/FC 为单位。先检查预检
 }
 ```
 
+以下两条请求使用纯 `rungText`，覆盖启保停、自保持、联锁、TON、CTU、比较、Move 和 SCL FB 多重背景调用。真实执行前先用 `bridge_build_and_import_scl` 在目标 PLC 编译 `LadBatch2Core`。其输入 `ValueIn` 和输出 `ValueOut` 均为 `Int`。
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "tools/call",
+  "params": {
+    "name": "bridge_build_lad_block",
+    "arguments": {
+      "version": "16",
+      "callInterfaces": {
+        "LadBatch2Core": [
+          {
+            "name": "ValueIn",
+            "section": "Input",
+            "dataType": "Int"
+          },
+          {
+            "name": "ValueOut",
+            "section": "Output",
+            "dataType": "Int"
+          }
+        ]
+      },
+      "spec": {
+        "blockType": "FB",
+        "name": "LadBatch2Line",
+        "number": 760,
+        "interface": {
+          "Input": [
+            {
+              "name": "Start",
+              "dataType": "Bool"
+            },
+            {
+              "name": "Stop",
+              "dataType": "Bool"
+            },
+            {
+              "name": "Permit",
+              "dataType": "Bool"
+            },
+            {
+              "name": "CountPulse",
+              "dataType": "Bool"
+            },
+            {
+              "name": "Reset",
+              "dataType": "Bool"
+            },
+            {
+              "name": "ValueRequest",
+              "dataType": "Int"
+            }
+          ],
+          "Output": [
+            {
+              "name": "Running",
+              "dataType": "Bool"
+            },
+            {
+              "name": "Timed",
+              "dataType": "Bool"
+            },
+            {
+              "name": "Full",
+              "dataType": "Bool"
+            },
+            {
+              "name": "Count",
+              "dataType": "Int"
+            },
+            {
+              "name": "Selected",
+              "dataType": "Int"
+            },
+            {
+              "name": "Computed",
+              "dataType": "Int"
+            }
+          ],
+          "Static": [
+            {
+              "name": "Delay",
+              "dataType": "TON_TIME"
+            },
+            {
+              "name": "Counter",
+              "dataType": "CTU_INT"
+            },
+            {
+              "name": "Core",
+              "dataType": "\"LadBatch2Core\"",
+              "sections": [
+                {
+                  "name": "Input",
+                  "members": [
+                    {
+                      "name": "ValueIn",
+                      "dataType": "Int"
+                    }
+                  ]
+                },
+                {
+                  "name": "Output",
+                  "members": [
+                    {
+                      "name": "ValueOut",
+                      "dataType": "Int"
+                    }
+                  ]
+                },
+                {
+                  "name": "InOut",
+                  "members": []
+                },
+                {
+                  "name": "Static",
+                  "members": []
+                }
+              ]
+            }
+          ]
+        },
+        "networks": [
+          {
+            "title": "Run permissive and seal-in",
+            "rungText": "(#Start | #Running) & !#Stop & #Permit -> Coil(#Running)"
+          },
+          {
+            "title": "Run delay",
+            "rungText": "#Running & TON(#Delay, PT:=T#500ms) -> Coil(#Timed)"
+          },
+          {
+            "title": "Count permitted pulses",
+            "rungText": "#CountPulse & #Timed & CTU(#Counter, R:=#Reset, PV:=5, CV=>#Count) -> Coil(#Full)"
+          },
+          {
+            "title": "Compare count and move value",
+            "rungText": "Gt(Int, #Count, 2) & #Timed & Move(#ValueRequest => #Selected)"
+          },
+          {
+            "title": "Call SCL processing FB",
+            "rungText": "CallFB(LadBatch2Core, #Core, EN:=#Timed, ValueIn:=#Selected, ValueOut=>#Computed)"
+          }
+        ]
+      },
+      "dryRun": true
+    }
+  }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "tools/call",
+  "params": {
+    "name": "bridge_build_lad_block",
+    "arguments": {
+      "version": "16",
+      "callInterfaces": {
+        "LadBatch2Core": [
+          {
+            "name": "ValueIn",
+            "section": "Input",
+            "dataType": "Int"
+          },
+          {
+            "name": "ValueOut",
+            "section": "Output",
+            "dataType": "Int"
+          }
+        ]
+      },
+      "spec": {
+        "blockType": "FB",
+        "name": "LadBatch2Line",
+        "number": 760,
+        "interface": {
+          "Input": [
+            {
+              "name": "Start",
+              "dataType": "Bool"
+            },
+            {
+              "name": "Stop",
+              "dataType": "Bool"
+            },
+            {
+              "name": "Permit",
+              "dataType": "Bool"
+            },
+            {
+              "name": "CountPulse",
+              "dataType": "Bool"
+            },
+            {
+              "name": "Reset",
+              "dataType": "Bool"
+            },
+            {
+              "name": "ValueRequest",
+              "dataType": "Int"
+            }
+          ],
+          "Output": [
+            {
+              "name": "Running",
+              "dataType": "Bool"
+            },
+            {
+              "name": "Timed",
+              "dataType": "Bool"
+            },
+            {
+              "name": "Full",
+              "dataType": "Bool"
+            },
+            {
+              "name": "Count",
+              "dataType": "Int"
+            },
+            {
+              "name": "Selected",
+              "dataType": "Int"
+            },
+            {
+              "name": "Computed",
+              "dataType": "Int"
+            }
+          ],
+          "Static": [
+            {
+              "name": "Delay",
+              "dataType": "TON_TIME"
+            },
+            {
+              "name": "Counter",
+              "dataType": "CTU_INT"
+            },
+            {
+              "name": "Core",
+              "dataType": "\"LadBatch2Core\"",
+              "sections": [
+                {
+                  "name": "Input",
+                  "members": [
+                    {
+                      "name": "ValueIn",
+                      "dataType": "Int"
+                    }
+                  ]
+                },
+                {
+                  "name": "Output",
+                  "members": [
+                    {
+                      "name": "ValueOut",
+                      "dataType": "Int"
+                    }
+                  ]
+                },
+                {
+                  "name": "InOut",
+                  "members": []
+                },
+                {
+                  "name": "Static",
+                  "members": []
+                }
+              ]
+            }
+          ]
+        },
+        "networks": [
+          {
+            "title": "Run permissive and seal-in",
+            "rungText": "(#Start | #Running) & !#Stop & #Permit -> Coil(#Running)"
+          },
+          {
+            "title": "Run delay",
+            "rungText": "#Running & TON(#Delay, PT:=T#500ms) -> Coil(#Timed)"
+          },
+          {
+            "title": "Count permitted pulses",
+            "rungText": "#CountPulse & #Timed & CTU(#Counter, R:=#Reset, PV:=5, CV=>#Count) -> Coil(#Full)"
+          },
+          {
+            "title": "Compare count and move value",
+            "rungText": "Gt(Int, #Count, 2) & #Timed & Move(#ValueRequest => #Selected)"
+          },
+          {
+            "title": "Call SCL processing FB",
+            "rungText": "CallFB(LadBatch2Core, #Core, EN:=#Timed, ValueIn:=#Selected, ValueOut=>#Computed)"
+          }
+        ]
+      },
+      "projectPath": "C:\\TIA\\Demo\\Demo.ap16",
+      "plcName": "PLC_1",
+      "dryRun": false,
+      "save": true
+    }
+  }
+}
+```
+
 ### 典型返回
 
-预览返回 validation、blockName、xmlContent。执行返回 imported、compiled、saved、诊断及回滚状态。
+预览返回 `validation`、`blockName`、`xmlContent` 和 `xmlValidation`。实际执行也返回 `xmlValidation`，并保留 `imported`、`compiled`、`saved`、编译诊断及回滚状态。生成的 XML 先按工具覆盖的 V16 XSD 和拓扑规则离线校验。`xmlValidation.valid=false` 时停止导入，`errors` 含 XML 路径和错误信息。
 
 ### 常见误用
 
-网络必须具有支持的谓词和执行终点，且局部操作数须在接口声明。save:true 需要 compile:true。
+网络必须具有支持的谓词和执行终点。`#Name` 是在块接口声明的局部符号。普通名称引用工程中的全局符号。`!` 生成常闭触点，`&` 串联，`|` 并联，`-> Coil(...)` 指定线圈。数组中的网络可混用两种输入形式，每个网络填写其中一种。语法错误在 `validation.errors` 中返回从 1 开始的 `network`、`line`、`column`。`save: true` 需要 `compile: true`。 [梯级文本指南](V16_LAD_SUGAR_GUIDE.md)
 
 ## bridge_instantiate_lad_template
 
@@ -497,6 +807,7 @@ dryRun 默认 false。复杂代码应以完整 FB/FC 为单位。先检查预检
 | `compile` | boolean | 可选 | `true` | `true` | 默认 true。false 跳过编译，且不可同时传 save:true。 |
 | `blockName` | string | 真实执行必填 | — | `"InterlockNetwork"` | 实时修改必填，填写工程中的现有块名。离线时可省略。 |
 | `xmlContent` | string | 离线必填 | — | 见请求示例 | 离线预览必填，填写完整 V16 原生导出 XML。实时修改时省略，由工具重新导出。 |
+| `validateXml` | boolean | 可选 | `false` | `true` | 对修改后的 XML 执行生成器覆盖的 V16 XSD 和拓扑检查，并返回 `xmlValidation`。 |
 | `operations` | array | 必填 | — | 见请求示例 | 依次执行的局部修改。每项包含 op 和该操作所需字段。 |
 
 | 操作 | 字段和约束 |

@@ -11,7 +11,9 @@ import { V16_ONLY_ACTIONS } from './v16Tools.js';
 import { createV16SessionManager } from './v16SessionManager.js';
 import { preflightScl } from '../gateway/preflightScl.js';
 import { validateLadBlockSpec } from './ladSpec.js';
-import { buildLadBlockXml } from './ladXmlBuilder.js';
+import { buildLadBlockXml, V16_LAD_PROFILE } from './ladXmlBuilder.js';
+import { expandLadBlockSugar } from './ladRungSugar.js';
+import { validateLadSimaticMlXml } from './ladXmlValidator.js';
 import { instantiateLadTemplate, listLadTemplates } from './ladTemplateEngine.js';
 import { patchLadBlock } from './ladRoundtrip.js';
 import { checkIdentifier } from './ladNativeXml.js';
@@ -113,6 +115,41 @@ function normalizeCompileResult(result) {
   return parsed;
 }
 
+function validateV16LadXml(xmlContent) {
+  return validateLadSimaticMlXml(xmlContent, { profile: V16_LAD_PROFILE });
+}
+
+function prepareLadBuild(spec, callInterfaces) {
+  let expanded = spec;
+  try {
+    if (Array.isArray(spec?.networks)) {
+      expanded = expandLadBlockSugar(spec, { callInterfaces });
+    }
+  } catch (error) {
+    const { network, line, column, message } = error;
+    const location = network === undefined ? {} : { network };
+    const path = network === undefined ? '$.networks' : '$.networks[' + (network - 1) + '].rungText';
+    const validation = { valid: false, errors: [{
+      path, message, ...location, ...(line === undefined ? {} : { line, column }),
+    }] };
+    return { error: message, validation };
+  }
+  const validation = validateLadBlockSpec(expanded);
+  if (!validation.valid) return { error: 'Invalid LAD block spec.', validation };
+  try {
+    const xmlContent = buildLadBlockXml(expanded);
+    const xmlValidation = validateV16LadXml(xmlContent);
+    return xmlValidation.valid
+      ? { validation, xmlContent, xmlValidation }
+      : { error: 'Invalid V16 LAD SimaticML.', validation, xmlValidation };
+  } catch (error) {
+    return {
+      error: 'Could not generate V16 LAD SimaticML.', validation,
+      xmlValidation: { valid: false, errors: [{ path: '/', message: error.message }] },
+    };
+  }
+}
+
 /**
  * 将内存中的 SCL/XML 源码补齐 UTF-8 BOM 后落盘到临时目录供 Openness 导入
  * @param {string} action
@@ -188,6 +225,7 @@ export function createUniversalBridge(options = {}) {
       return runNativeLad(action, params, sessionRequested);
     }
     const nativeInput = action === LAD_BUILD && params[nativeLadRequest] === true;
+    let ladBuild;
     let hmiBuild;
     if ((action === LAD_BUILD && !nativeInput) || action === HMI_BUILD) {
       for (const key of ['dryRun', 'compile', 'save', 'useSession']) {
@@ -195,13 +233,15 @@ export function createUniversalBridge(options = {}) {
           return failure(`${key} must be a boolean.`);
         }
       }
-      const { screen, ...validation } = action === LAD_BUILD ?
-        validateLadBlockSpec(params.spec) : validateHmiBuildSpec(params.spec);
-      if (!validation.valid) {
-        const message = action === LAD_BUILD ? 'Invalid LAD block spec.' : 'Invalid classic HMI build spec.';
-        return { ...failure(message), stage: 'preflight', validation };
-      }
-      if (action === HMI_BUILD) {
+      let validation;
+      if (action === LAD_BUILD) {
+        ladBuild = prepareLadBuild(params.spec, params.callInterfaces);
+        if (ladBuild.error) return { ...failure(ladBuild.error), stage: 'preflight', ...ladBuild };
+        ({ validation } = ladBuild);
+      } else {
+        const { screen, ...checked } = validateHmiBuildSpec(params.spec);
+        validation = checked;
+        if (!validation.valid) return { ...failure('Invalid classic HMI build spec.'), stage: 'preflight', validation };
         hmiBuild = {
           tagTableName: params.spec.tagTable.name,
           screenName: screen.name,
@@ -212,7 +252,9 @@ export function createUniversalBridge(options = {}) {
       if (params.dryRun !== false) {
         return {
           ok: true, action, version, stage: 'preflight', dryRun: true, validation,
-          ...(hmiBuild ?? { blockName: params.spec.name, xmlContent: buildLadBlockXml(params.spec) }),
+          ...(hmiBuild ?? {
+            blockName: params.spec.name, xmlContent: ladBuild.xmlContent, xmlValidation: ladBuild.xmlValidation,
+          }),
         };
       }
       if (params.save === true && params.compile === false) return failure('Saving requires a successful compile.');
@@ -366,7 +408,7 @@ export function createUniversalBridge(options = {}) {
         args.push('-SpecPath', specPath);
       }
       if (action === LAD_BUILD && !nativeInput) {
-        generatedSourcePath = materializeImportContent(action, buildLadBlockXml(params.spec), effectiveParams);
+        generatedSourcePath = materializeImportContent(action, ladBuild.xmlContent, effectiveParams);
         addArgument('-SourcePath', generatedSourcePath);
       }
       if (hmiBuild) {
@@ -398,11 +440,13 @@ export function createUniversalBridge(options = {}) {
           ok: false,
           action,
           version,
+          ...(ladBuild && { xmlValidation: ladBuild.xmlValidation }),
           ...(generatedSourcePath ? { generatedSourcePath } : {}),
           error: 'Openness Bridge 未返回输出。'
         };
       }
       if (preflight) parsed.preflight = preflight;
+      if (ladBuild) parsed.xmlValidation = ladBuild.xmlValidation;
       if (DIAGNOSTIC_ACTIONS.has(action)) parsed.parsedDiagnostics = normalizeCompileResult(parsed);
       if (generatedSourcePath && !V16_ONLY_ACTIONS.has(action) && !parsed.generatedSourcePath) {
         parsed.generatedSourcePath = generatedSourcePath;
@@ -429,6 +473,7 @@ export function createUniversalBridge(options = {}) {
         ok: false,
         action,
         version,
+        ...(ladBuild && { xmlValidation: ladBuild.xmlValidation }),
         ...(generatedSourcePath && !V16_ONLY_ACTIONS.has(action) ? { generatedSourcePath } : {}),
         error: error?.message || String(error)
       };
@@ -445,6 +490,9 @@ export function createUniversalBridge(options = {}) {
     try {
       for (const key of ['dryRun', 'compile', 'save', 'useSession']) {
         if (params[key] !== undefined && typeof params[key] !== 'boolean') throw new TypeError(key + ' must be a boolean.');
+      }
+      if (action === LAD_PATCH && params.validateXml !== undefined && typeof params.validateXml !== 'boolean') {
+        throw new TypeError('validateXml must be a boolean.');
       }
       const dryRun = params.dryRun !== false;
       if (action === LAD_TEMPLATE && params.templateId === undefined && dryRun && params.parameters === undefined) {
@@ -480,6 +528,13 @@ export function createUniversalBridge(options = {}) {
         projectOptions.plcName = params.plcName ?? exported.plcName;
         stage = 'patch';
         preview = patchLadBlock(fs.readFileSync(expectedLadPath, 'utf8'), params.operations);
+      }
+      if (action === LAD_TEMPLATE || params.validateXml === true) {
+        const xmlValidation = validateV16LadXml(preview.xmlContent);
+        if (!xmlValidation.valid) {
+          return { ...common, ok: false, stage, dryRun, saved: false, error: 'Invalid V16 LAD SimaticML.', xmlValidation };
+        }
+        preview.xmlValidation = xmlValidation;
       }
       if (dryRun) return { ...common, ok: true, dryRun, stage, ...preview };
       requestDirectory ??= fs.mkdtempSync(path.join(os.tmpdir(), 'tia-v16-lad-native-'));
