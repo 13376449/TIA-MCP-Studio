@@ -68,21 +68,25 @@ node scripts/test-v16-scaffold.mjs examples/v16-scaffold.json --apply
 
 原有写动作的 dryRun=true 返回执行计划。V16 由 runner 自行打开并关闭的工程在成功写入后保存，返回 saved=true。附加到现有实例时，使用 bridge_save_project 保存修改。
 
-## 常驻会话与独立编译
+## V16 专用 MCP 工具
 
-| MCP 工具 | 参数和行为 |
-| --- | --- |
-| `bridge_session_start` | 预热 V16 Openness `16.0.0.0`。可提供 `projectPath` 打开工程 |
-| `bridge_session_status` | 查询常驻 worker PID、Portal PID 和工程路径 |
-| `bridge_session_close` | 释放常驻实例。需要保留未保存的修改时，先用 `bridge_save_project` 保存 |
-| `bridge_build_and_import_scl` | 接受 `sourcePath` 或 `content`，对指定 `plcName` 预检、生成或覆写程序块并编译。用 `dryRun: true` 执行离线预检，用 `save: true` 在成功后保存 |
-| `bridge_import_hmi_tags` | 接受 `sourcePath` 或 `content`，向经典 HMI 的根变量表文件夹导入或覆写 XML |
-| `bridge_import_hmi_screen` | 接受 `sourcePath` 或 `content`，向经典 HMI 的根画面文件夹导入或覆写 XML |
-| `bridge_compile_hmi` | 独立编译由 `hmiName` 选定的经典 HMI，返回错误和警告计数、消息明细及消息树 |
+| MCP 工具 | 输入 | 返回与行为 |
+| --- | --- | --- |
+| `bridge_session_start` | 可选 `projectPath`、`timeoutMs` | 预热 Openness `16.0.0.0`，按需打开工程。返回 Portal PID 及打开的工程 |
+| `bridge_session_status` | `version` | 返回 `active`、`workerPid`、`portalId` 和 `projectPath` |
+| `bridge_session_close` | `version` | 释放常驻实例并返回关闭后的会话状态。需要保留修改时，先用 `bridge_save_project` 保存 |
+| `bridge_build_and_import_scl` | `sourcePath` 或 `content`，可选 `plcName`、`dryRun`、`save` | 预检、生成或覆写块并编译。`dryRun: true` 只做离线预检。返回 `preflight`、生成的 `blocks`、编译诊断和 `saved` |
+| `bridge_build_lad_block` | `spec`、可选 `plcName`、`dryRun`、`compile`、`save` | 默认返回离线 `validation`、`blockName` 和 `xmlContent`。真实执行返回 `stage`、`imported`、`compiled`、`saved` 和编译诊断 |
+| `bridge_build_classic_hmi` | `spec` 包含 `tagTable` 和 `screen`，可选 `hmiName`、`dryRun`、`compile`、`save` | 默认返回离线 `validation`、`tagTableXml` 和 `screenXml`，以及对象名称。真实执行依次导入或覆写根变量表和画面，返回 `stage`、`importedTagTables`、`importedScreens`、`compiled`、`saved` 和编译诊断 |
+| `bridge_import_hmi_tags` | `sourcePath` 或 `content`，可选 `hmiName`、`save` | 导入或覆写根变量表，返回 `imported` 和 `saved`。`save` 默认为 `true` |
+| `bridge_import_hmi_screen` | `sourcePath` 或 `content`，可选 `hmiName`、`save` | 导入或覆写根画面，返回 `imported` 和 `saved`。`save` 默认为 `true` |
+| `bridge_compile_hmi` | 可选 `hmiName`、`save` | 独立编译目标面板，返回原始计数、消息、消息树、`parsedDiagnostics` 和 `saved` |
 
-每个网关进程可预热一个 V16 常驻实例。请求在同一 worker 中串行执行，已打开工程可省略 `projectPath`。切换工程前先关闭会话。网关退出或关闭 stdio 时会释放常驻实例。可用 `oneShot: true` 针对未被常驻实例占用的工程走单次执行路径。
+工具接受 `version: '16'`。工程操作还接受 `projectPath`、`useSession` 和 `timeoutMs`。每个网关可以预热一个 V16 常驻实例，请求在同一个 worker 中串行执行。常驻会话已打开目标工程时可省略 `projectPath`。切换工程前先关闭会话。网关退出或关闭 stdio 时释放常驻实例。`useSession: false` 强制使用单次 runner，目标工程需要可由单次 runner 打开。旧客户端的 `oneShot: true` 会映射到这个行为，显式 `useSession` 优先。
 
-HMI 的 `hmiName` 接受设备名或软件名，工程中只有一个经典 HMI 时可省略。独立导入默认保存。要在导入和编译均成功后统一保存，请先预热并打开工程，两次导入传 `save: false`，最后对 `bridge_compile_hmi` 传 `save: true`。原生样本见 [V16 HMI fixtures](fixtures/v16-hmi/README.md)。
+LAD 和经典 HMI 构建默认 `dryRun: true`。传 `dryRun: false` 才会修改工程。默认 `compile: true`、`save: false`。传 `save: true` 时，以成功编译为保存条件。导入或编译失败时尝试恢复原对象，响应以 `rolledBack` 或 `rollbackError` 表明恢复结果。SCL、LAD 和经典 HMI 构建以及 HMI 独立编译都保留原始编译字段，并追加 `parsedDiagnostics`，包含 `compiledOk`、错误和警告计数、诊断条目及 `repairHint`。构建跳过编译且导入成功时，`compiledOk` 为 `null`。
+
+`hmiName` 可填写设备名或软件名。工程只有一个经典 HMI 时可省略。`bridge_build_classic_hmi` 会在缺省 `screen.tagReferences` 时使用本次变量表中的变量名和数据类型。新画面省略 `number` 时由 Portal 分配，覆写画面时沿用原编号。显式编号若已被其他画面占用，构建在导入前报错。独立操作如需编译后再统一保存，先开启常驻会话，两次导入传 `save: false`，再调用 `bridge_compile_hmi` 并传 `save: true`。主 DSL 和样本分别见 [LAD DSL](V16_LAD_DSL_SPEC.md)、[经典 HMI DSL](V16_CLASSIC_HMI_DSL_SPEC.md)及 [V16 HMI 原生 XML](fixtures/v16-hmi/README.md)。
 
 ## 联调证据
 

@@ -51,4 +51,4 @@
 `ExportSetting=WithDefaults` 和十六进制对象 ID。离线回归核对内部变量表以及画面、图层、
 四个画面对象、文本、标签链接、事件和动画。I/O 域的只读模式和 PLC 集成连接沿用仓库内
 V16 Scaffold 的导入结构。矩形状态指示、`ResetBit`、`InvertBit` 和其他事件组合由离线测试
-覆盖。生成 XML 的导入和编译验证留待批次 3B。 [原生 V16 样本](fixtures/v16-hmi/README.md)
+覆盖。批次 3B 通过 `bridge_build_classic_hmi` 导入并编译变量表与画面，保存重开后回读两者并再次编译。新画面可省略 `number` 由 Portal 分配，构建工具覆写时沿用原画面编号。 [原生 V16 样本](fixtures/v16-hmi/README.md) [实测记录](V16_TEST_RESULT.md)

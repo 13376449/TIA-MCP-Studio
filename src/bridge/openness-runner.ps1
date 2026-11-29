@@ -30,7 +30,8 @@
     'import_hmi_tags',
     'import_hmi_screen',
     'compile_hmi',
-    'build_lad_block'
+    'build_lad_block',
+    'build_classic_hmi'
   )]
   [string]$Action = 'probe',
   [string]$Version = '21',
@@ -72,7 +73,7 @@ function Write-JsonResult {
 
 function Save-OpennessProject {
   if ($Session -and $Session.saveBlocked) {
-    throw 'Close the V16 session before saving because a LAD rollback failed.'
+    throw 'Close the V16 session before saving because a build rollback failed.'
   }
   $project.Save()
 }
@@ -406,7 +407,7 @@ try {
   }
 
   $useV16Session = $target.version -eq '16'
-  if ($Action -in @('scaffold_project','session_start','build_and_import_scl','import_hmi_tags','import_hmi_screen','compile_hmi','build_lad_block') -and -not $useV16Session) {
+  if ($Action -in @('scaffold_project','session_start','build_and_import_scl','import_hmi_tags','import_hmi_screen','compile_hmi','build_lad_block','build_classic_hmi') -and -not $useV16Session) {
     throw "$Action requires TIA Portal V16."
   }
   $owned = $Headless -or $Session -or ($useV16Session -and $Action -eq 'scaffold_project')
@@ -916,12 +917,13 @@ try {
     Write-JsonResult (Invoke-V16Scaffold $portal $SpecPath)
     return
   }
-  if ($Action -in @('build_and_import_scl','import_hmi_tags','import_hmi_screen','compile_hmi','build_lad_block')) {
+  if ($Action -in @('build_and_import_scl','import_hmi_tags','import_hmi_screen','compile_hmi','build_lad_block','build_classic_hmi')) {
     . (Join-Path $PSScriptRoot 'v16-project-actions.ps1')
     $saveRequested = $Save -eq 'true'
     $result = switch ($Action) {
       'build_and_import_scl' { Invoke-V16SclBuild }
       'build_lad_block' { Invoke-V16LadBuild }
+      'build_classic_hmi' { Invoke-V16HmiBuild }
       default { Invoke-V16HmiAction }
     }
     $result.action = $Action

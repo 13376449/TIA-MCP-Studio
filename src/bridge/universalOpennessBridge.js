@@ -13,6 +13,8 @@ import { preflightScl } from '../gateway/preflightScl.js';
 import { validateLadBlockSpec } from './ladSpec.js';
 import { buildLadBlockXml } from './ladXmlBuilder.js';
 import { parseCompileDiagnostics } from './compileDiagnosticsParser.js';
+import { validateClassicHmiSpec } from './classicHmiSpec.js';
+import { buildClassicHmiScreenXml, buildClassicHmiTagTableXml } from './classicHmiXmlBuilder.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -57,9 +59,32 @@ const CONTENT_IMPORT_ACTIONS = new Set([
 ]);
 const SCL_BUILD = 'build_and_import_scl';
 const LAD_BUILD = 'build_lad_block';
-const DIAGNOSTIC_ACTIONS = new Set([SCL_BUILD, LAD_BUILD, 'compile_hmi']);
+const HMI_BUILD = 'build_classic_hmi';
+const DIAGNOSTIC_ACTIONS = new Set([SCL_BUILD, LAD_BUILD, HMI_BUILD, 'compile_hmi']);
 const HMI_IMPORTS = new Set(['import_hmi_tags', 'import_hmi_screen']);
 const SINGLE_SHOT_ACTIONS = new Set(['probe', 'list_projects', 'scaffold_project']);
+
+function validateHmiBuildSpec(spec) {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec) ||
+      Object.keys(spec).some((key) => key !== 'tagTable' && key !== 'screen')) {
+    return { valid: false, errors: [{ path: '$', message: 'Expected a tagTable and a screen.' }] };
+  }
+  const errors = [];
+  const tagTable = spec.tagTable;
+  const tagValidation = validateClassicHmiSpec(tagTable);
+  errors.push(...tagValidation.errors.map(({ path, message }) => ({ path: '$.tagTable' + path.slice(1), message })));
+  if (tagTable?.kind !== 'tagTable') errors.push({ path: '$.tagTable.kind', message: 'Expected tagTable.' });
+  let screen = spec.screen;
+  if (screen?.kind === 'screen' && tagValidation.valid && tagTable.kind === 'tagTable') {
+    const tags = tagTable.tags.map(({ name, dataType }) => ({ name, dataType }));
+    const explicit = screen.tagReferences;
+    if (explicit === undefined) screen = { ...screen, tagReferences: tags };
+  }
+  const screenValidation = validateClassicHmiSpec(screen);
+  errors.push(...screenValidation.errors.map(({ path, message }) => ({ path: '$.screen' + path.slice(1), message })));
+  if (screen?.kind !== 'screen') errors.push({ path: '$.screen.kind', message: 'Expected screen.' });
+  return { valid: errors.length === 0, errors, screen };
+}
 
 function normalizeCompileResult(result) {
   const failed = result.ok === false;
@@ -144,22 +169,36 @@ export function createUniversalBridge(options = {}) {
     if (action === 'session_status') return { ok: true, action, version, ...session.status() };
     if (action === 'session_close') return { ok: true, action, version, ...(await session.close()) };
 
-    if (action === LAD_BUILD) {
+    const sessionRequested = params.useSession ?? (params.oneShot !== true);
+    let hmiBuild;
+    if (action === LAD_BUILD || action === HMI_BUILD) {
       for (const key of ['dryRun', 'compile', 'save', 'useSession']) {
         if (params[key] !== undefined && typeof params[key] !== 'boolean') {
           return failure(`${key} must be a boolean.`);
         }
       }
-      const validation = validateLadBlockSpec(params.spec);
-      if (!validation.valid) return { ...failure('Invalid LAD block spec.'), stage: 'preflight', validation };
+      const { screen, ...validation } = action === LAD_BUILD ?
+        validateLadBlockSpec(params.spec) : validateHmiBuildSpec(params.spec);
+      if (!validation.valid) {
+        const message = action === LAD_BUILD ? 'Invalid LAD block spec.' : 'Invalid classic HMI build spec.';
+        return { ...failure(message), stage: 'preflight', validation };
+      }
+      if (action === HMI_BUILD) {
+        hmiBuild = {
+          tagTableName: params.spec.tagTable.name,
+          screenName: screen.name,
+          tagTableXml: buildClassicHmiTagTableXml(params.spec.tagTable),
+          screenXml: buildClassicHmiScreenXml(screen),
+        };
+      }
       if (params.dryRun !== false) {
         return {
           ok: true, action, version, stage: 'preflight', dryRun: true, validation,
-          blockName: params.spec.name, xmlContent: buildLadBlockXml(params.spec),
+          ...(hmiBuild ?? { blockName: params.spec.name, xmlContent: buildLadBlockXml(params.spec) }),
         };
       }
       if (params.save === true && params.compile === false) return failure('Saving requires a successful compile.');
-      if (!params.projectPath && (params.useSession === false || !session.status().projectPath)) {
+      if (!params.projectPath && (!sessionRequested || !session.status().projectPath)) {
         return failure('Set projectPath or open a project in the persistent V16 session.');
       }
     }
@@ -212,10 +251,10 @@ export function createUniversalBridge(options = {}) {
     }
 
     const effectiveParams = { ...params };
-    if (action === LAD_BUILD) {
-      effectiveParams.blockName = params.spec.name;
+    if (action === LAD_BUILD || action === HMI_BUILD) {
       effectiveParams.autoCompile = params.compile !== false;
     }
+    if (action === LAD_BUILD) effectiveParams.blockName = params.spec.name;
     let generatedSourcePath = '';
 
     // 针对导入动作：若传入内存 content/sclContent/xmlContent 且未提供有效磁盘 sourcePath，自动补 UTF-8 BOM 落盘
@@ -286,7 +325,7 @@ export function createUniversalBridge(options = {}) {
       addArgument('-AutoCompile', effectiveParams.autoCompile ? 'true' : 'false');
     }
     if (effectiveParams.save !== undefined || HMI_IMPORTS.has(action)) {
-      addArgument('-Save', (effectiveParams.save ?? true) === true ? 'true' : 'false');
+      addArgument('-Save', String((effectiveParams.save ?? HMI_IMPORTS.has(action)) === true));
     }
 
     if (dryRun) {
@@ -308,10 +347,18 @@ export function createUniversalBridge(options = {}) {
         generatedSourcePath = materializeImportContent(action, buildLadBlockXml(params.spec), effectiveParams);
         addArgument('-SourcePath', generatedSourcePath);
       }
+      if (hmiBuild) {
+        requestDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tia-v16-hmi-'));
+        const { tagTableName, screenName, tagTableXml, screenXml } = hmiBuild;
+        const specPath = path.join(requestDir, 'spec.json');
+        fs.writeFileSync(path.join(requestDir, 'tags.xml'), '\uFEFF' + tagTableXml);
+        fs.writeFileSync(path.join(requestDir, 'screen.xml'), '\uFEFF' + screenXml);
+        fs.writeFileSync(specPath, JSON.stringify({ tagTableName, screenName }), 'utf8');
+        addArgument('-SpecPath', specPath);
+      }
       const timeout = effectiveParams.timeoutMs || (scaffold ? 300000 : version === '16' ? 120000 : 25000);
       let parsed;
-      const useSession = version === '16' && !dryRun && !params.oneShot &&
-        (action !== LAD_BUILD || params.useSession !== false) && !SINGLE_SHOT_ACTIONS.has(action);
+      const useSession = version === '16' && !dryRun && sessionRequested && !SINGLE_SHOT_ACTIONS.has(action);
       if (action === 'session_start' || useSession) {
         parsed = await session.run(action, workerArgs, timeout);
       }

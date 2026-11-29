@@ -33,3 +33,34 @@
 | delete_device、delete_block、delete_tag_table、delete_tag、delete_udt | 通过，headless 调用返回 saved=true |
 
 宿主机的 V16 spec、桥接与网关定向测试全部通过。附带运行的两条 V21 安装检测用例未检测到本机 V21，V16 工程测试在虚拟机完成。
+
+## 批次 2 常驻会话、SCL 和独立 HMI
+
+在同一 V16 虚拟机使用样板副本。`get_tree` 冷启调用耗时 15.794 秒，`bridge_session_start` 预热并开工程耗时 9.477 秒。两次复用同一 Portal 的读取分别耗时 4.027 秒和 0.201 秒。显式关闭、stdio EOF 和强制结束 PowerShell worker 均释放了测试 Portal。
+
+`bridge_build_and_import_scl` 的离线预检通过。创建和覆写 `Batch2Scl` 分别耗时 9.008 秒、1.196 秒，PLC 两次均为 0 错误、0 警告。缺失表达式的源码返回 1 错误、1 警告和消息明细，`saved=false`。随后导出确认原值 43 保留。
+
+`bridge_import_hmi_tags` 和 `bridge_import_hmi_screen` 分别导入变量表与画面。`bridge_compile_hmi` 编译并保存，重开工程读回 `GoldenPanel` 和包含两项变量的 `GoldenPanelTags`，再次编译，两次均为 0 错误、0 警告。 [经典 HMI 原生 XML](fixtures/v16-hmi/README.md)
+
+## 批次 3A LAD 与诊断
+
+`bridge_build_lad_block` 以同一个常驻会话执行，启动并打开工程耗时 13.385 秒。离线预览耗时 8 毫秒。导入、编译和保存 `Golden_FC_LAD` 耗时 3.147 秒，`Golden_FB_LAD` 耗时 3.096 秒，带 `CTD` 和 `CTUD` 的 FB 覆写耗时 1.327 秒，三次均为 0 错误、0 警告。保存重开后读回 FC 和 FB，PLC 再编译为 0 错误、0 警告。`CTD`、`CTUD` 原生导出的 `Part.Version` 均为 `1.0`，生成器采用原生值。 [LAD 原生 XML](fixtures/v16-lad/README.md)
+
+故意给 `Golden_FC_LAD` 的 Network 1 引用未定义符号。0.963 秒返回 1 错误、0 警告，`parsedDiagnostics` 定位到 Network 1，并提供检查符号声明与作用域的 `repairHint`。响应为 `saved=false`、`rolledBack=true`、`rollbackCompiled=true`。重开后的原生 XML 保留原网络。SCL 与 HMI 编译成功时也收到了归一化诊断。
+
+## 批次 3B 经典 HMI 构建
+
+2026 年 11 月 29 日，在 VMware Windows 10 客户机使用 V16 PublicAPI `16.0.0.0`、Node.js `24.14.1` 和 `V16PanelTemplate.zip` 中的 TP700 Comfort 样板副本。通过 MCP stdio 调用 `bridge_build_classic_hmi`，测试覆盖读写 I/O 域、静态文本、带 `SetBit` 和 `ActivateScreen` 事件的按钮、可见性动画、两段颜色外观动画和矩形状态指示。保存并关闭后重新打开，通过 `bridge_export_hmi` 读回 `Batch3BOverview` 与含两项变量的 `Batch3BTags`，再调用 `bridge_compile_hmi`。
+
+| MCP 操作 | 实测耗时 | 结果 |
+| --- | --- | --- |
+| 离线预览 | 5 毫秒 | 两份 XML 生成通过 |
+| 预热并打开样板副本 | 12.853 秒 | 常驻 Portal 启动成功 |
+| 首次构建 | 18.024 秒 | 导入两份 XML，编译 0 错误、0 警告，`saved=true` |
+| 同一 Portal 覆写 | 2.974 秒 | 编译 0 错误、0 警告，`saved=true` |
+| 拒绝重复画面编号 | 0.178 秒 | 导入前拒绝，`saved=false`。原有变量表保留，会话可继续编译保存 |
+| 重开、回读、再编译 | 13.458 秒、2.720 秒、7.347 秒 | 两个保存对象均存在，再编译 0 错误、0 警告 |
+
+`bridge_import_hmi_tags` 和 `bridge_import_hmi_screen` 显式传入 `save: false`，返回 `saved=false`。会话内可读回两个临时对象，关闭重开后两者均未落盘。端到端脚本返回退出码 0。复查临时传输文件、HMI 请求目录和测试工程副本均为 0，Portal 进程列表恢复到测试前的两个 PID。
+
+宿主机离线测试 111 项全部通过，V16–V21 通用 Bridge 动作计数为 24。离线统计的范围为 `tests/` 中除依赖 Electron 和 Windows 打包产物的 `e2e.test.js` 外的测试文件。

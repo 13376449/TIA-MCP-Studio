@@ -275,7 +275,7 @@ export function buildClassicHmiScreenXml(screenSpec, { profile = {} } = {}) {
     attributes({ Index: 0, Name: '', VisibleES: true }) + objects(controls));
   const screen = tag(configuration.objects.screen, { ID: '0' },
     attributes({ ActiveLayer: 0, BackColor: color(screenSpec.backgroundColor, configuration.defaults.screenBackground),
-      GridColor: '0, 0, 0', Height: screenSpec.height, Name: screenSpec.name, Number: screenSpec.number ?? 1,
+      GridColor: '0, 0, 0', Height: screenSpec.height, Name: screenSpec.name, Number: screenSpec.number,
       Visible: true, Width: screenSpec.width }) + objects(helpText + layer));
   return documentXml(configuration, configuration.defaults.screenExportSetting, screen);
 }

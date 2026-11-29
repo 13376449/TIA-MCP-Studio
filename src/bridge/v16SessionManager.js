@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
-export function createV16SessionManager({ workerPath, spawnFn = spawn } = {}) {
+export function createV16SessionManager({
+  workerPath, spawnFn = spawn, shutdownTimeoutMs = 15000, killTimeoutMs = 2000,
+} = {}) {
   let worker;
   let queue = Promise.resolve();
   let nextId = 0;
@@ -16,9 +18,10 @@ export function createV16SessionManager({ workerPath, spawnFn = spawn } = {}) {
     const child = spawnFn('powershell.exe', [
       '-STA', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', workerPath
     ], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    const current = { child, portalId: null, projectPath: null, stderr: '' };
+    const current = { child, portalId: null, projectPath: null, stderr: '', stopping: false };
     worker = current;
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    current.closeLines = () => lines.close();
 
     function fail(error) {
       current.pending?.reject(error);
@@ -37,7 +40,7 @@ export function createV16SessionManager({ workerPath, spawnFn = spawn } = {}) {
       resolve();
     }));
     lines.on('line', (line) => {
-      if (!current.pending) return;
+      if (current !== worker || current.stopping || !current.pending) return;
       try {
         const reply = JSON.parse(line);
         if (reply.id !== current.pending.id || !reply.result) {
@@ -53,16 +56,34 @@ export function createV16SessionManager({ workerPath, spawnFn = spawn } = {}) {
     return current;
   }
 
-  async function stopWorker(current, force = false) {
-    if (worker !== current) return;
-    if (force && current.portalId) current.child.kill();
-    else current.child.stdin.end();
-    const timer = setTimeout(() => current.child.kill(), 15000);
+  async function waitForClose(current, timeoutMs) {
+    let timer;
     try {
-      await current.closed;
+      return await Promise.race([
+        current.closed.then(() => true),
+        new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs, false); }),
+      ]);
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async function stopWorker(current, force = false) {
+    if (worker !== current) return;
+    current.stopping = true;
+    const { child } = current;
+    if (!(force && current.portalId)) {
+      child.stdin.end();
+      if (await waitForClose(current, shutdownTimeoutMs)) return;
+    }
+    child.kill();
+    if (await waitForClose(current, killTimeoutMs)) return;
+    if (worker === current) worker = undefined;
+    current.closeLines();
+    child.stdin.destroy();
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.unref?.();
   }
 
   function status() {
@@ -77,6 +98,7 @@ export function createV16SessionManager({ workerPath, spawnFn = spawn } = {}) {
   function run(action, parameters = {}, timeoutMs = 120000) {
     return serialize(async () => {
       if (!worker && action !== 'session_start') return null;
+      const starting = !worker;
       const current = worker ?? startWorker();
       let timer;
       try {
@@ -86,7 +108,7 @@ export function createV16SessionManager({ workerPath, spawnFn = spawn } = {}) {
           timer = setTimeout(() => reject(new Error(`V16 worker timed out executing ${action}.`)), timeoutMs);
           current.child.stdin.write(JSON.stringify({ id, action, parameters }) + '\n');
         });
-        if (action === 'session_start' && !current.portalId) await stopWorker(current);
+        if (starting && (!result.ok || !current.portalId)) await stopWorker(current);
         return result;
       } catch (error) {
         await stopWorker(current, true);

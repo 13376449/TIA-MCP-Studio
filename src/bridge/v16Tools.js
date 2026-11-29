@@ -1,5 +1,6 @@
 import { V16_SCAFFOLD_SCHEMA, V16_SCAFFOLD_TOOL } from './v16ScaffoldSpec.js';
 import { LAD_BLOCK_SCHEMA } from './ladSpec.js';
+import { CLASSIC_HMI_SCHEMA } from './classicHmiSpec.js';
 
 const string = { type: 'string' };
 const boolean = { type: 'boolean' };
@@ -7,9 +8,13 @@ const project = {
   version: { enum: ['16', 'V16', 16] },
   projectPath: string,
 };
-const settings = { ...project, save: boolean, oneShot: boolean, timeoutMs: { type: 'integer', minimum: 1 } };
-const xml = { ...settings, hmiName: string, sourcePath: string, content: string };
+const settings = { ...project, save: boolean, useSession: { ...boolean, default: true }, timeoutMs: { type: 'integer', minimum: 1 } };
+const xml = { ...settings, save: { ...boolean, default: true }, hmiName: string, sourcePath: string, content: string };
 const { $defs: ladDefinitions, $schema: ladSchemaVersion, ...ladSpec } = LAD_BLOCK_SCHEMA;
+const hmiSpec = {
+  type: 'object', additionalProperties: false, required: ['tagTable', 'screen'],
+  properties: { tagTable: { $ref: '#/$defs/tagTable' }, screen: { $ref: '#/$defs/screen' } },
+};
 
 const definitions = [
   ['session_start', 'write', '预热 V16 无界面会话，可同时打开工程。', { ...project, timeoutMs: settings.timeoutMs }],
@@ -23,6 +28,10 @@ const definitions = [
     compile: { ...boolean, default: true }, save: { ...boolean, default: false },
     useSession: { ...boolean, default: true }, timeoutMs: settings.timeoutMs,
   }, ['spec'], { $schema: ladSchemaVersion, $defs: ladDefinitions }],
+  ['build_classic_hmi', 'write', '从 JSON DSL 生成 V16 经典 HMI 变量表和画面。默认离线预览，可导入、编译并保存。', {
+    ...settings, hmiName: string, spec: hmiSpec, dryRun: { ...boolean, default: true },
+    compile: { ...boolean, default: true }, save: { ...boolean, default: false },
+  }, ['spec'], { $schema: CLASSIC_HMI_SCHEMA.$schema, $defs: CLASSIC_HMI_SCHEMA.$defs }],
   ['import_hmi_tags', 'write', '导入或更新 V16 经典 HMI 变量表 XML。', xml],
   ['import_hmi_screen', 'write', '导入或更新 V16 经典 HMI 画面 XML。', xml],
   ['compile_hmi', 'write', '独立编译 V16 经典 HMI，返回编译状态和诊断。', { ...settings, hmiName: string }],
