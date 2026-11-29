@@ -29,7 +29,7 @@ function Invoke-V16SclBuild {
     $result.ok = $compiled.errors -eq 0 -and $compiled.state -ne 'Error'
     if ($result.ok -and $saveRequested) {
       $stage = 'save'
-      $project.Save()
+      Save-OpennessProject
       $result.saved = $true
     }
   } catch {
@@ -76,8 +76,75 @@ function Invoke-V16HmiAction {
   $result.deviceName = $hmi.deviceName
   $result.saved = $false
   if ($result.ok -and $saveRequested) {
-    $project.Save()
+    Save-OpennessProject
     $result.saved = $true
+  }
+  return $result
+}
+
+function Invoke-V16LadBuild {
+  $targets = Find-AllSoftwareTargets $project
+  $plc = Select-V16SoftwareTarget $targets.plcs $PlcName 'PLC'
+  $rootGroup = $plc.software.BlockGroup
+  $existing = Find-PlcBlockByName $rootGroup $BlockName
+  $blocks = $rootGroup.Blocks
+  if ($existing) { $blocks = $existing.Parent.Blocks }
+  $override = [Siemens.Engineering.ImportOptions]::Override
+  $result = @{ ok = $false; stage = 'import'; imported = @(); compiled = $false; saved = $false; blockName = $BlockName; name = $plc.name }
+  $backup = $null
+  $imported = $false
+  $keep = $false
+  try {
+    $culture = $project.LanguageSettings.EditingLanguage.Culture.Name
+    if ($culture -and $culture -ne 'en-US') {
+      $xml = [xml][IO.File]::ReadAllText($SourcePath)
+      foreach ($node in $xml.SelectNodes('//MultilingualTextItem/AttributeList/Culture')) {
+        $node.InnerText = $culture
+      }
+      foreach ($node in $xml.SelectNodes('//*[local-name()="MultiLanguageText"]')) {
+        $node.SetAttribute('Lang', $culture)
+      }
+      $xml.Save($SourcePath)
+    }
+    if ($existing -and $AutoCompile -ne 'false') {
+      $backup = Join-Path ([IO.Path]::GetTempPath()) ("tia-v16-lad-backup-" + [Guid]::NewGuid().ToString('N') + ".xml")
+      $existing.Export([IO.FileInfo]$backup, [Siemens.Engineering.ExportOptions]::WithDefaults)
+    }
+    $objects = $blocks.Import([IO.FileInfo]$SourcePath, $override)
+    $imported = $true
+    $result.imported = @(foreach ($item in $objects) { [string]$item.Name })
+    if ($AutoCompile -ne 'false') {
+      $result.stage = 'compile'
+      $compiled = Get-V16CompileResult $plc.software $plc.name
+      foreach ($key in $compiled.Keys) { $result[$key] = $compiled[$key] }
+      $result.compiled = $compiled.errors -eq 0 -and $compiled.state -ne 'Error'
+      if (-not $result.compiled) { return $result }
+    }
+    $keep = $true
+    if ($saveRequested) {
+      $result.stage = 'save'
+      Save-OpennessProject
+      $result.saved = $true
+    }
+    $result.ok = $true
+  } catch {
+    $result.error = $_.Exception.GetBaseException().Message
+  } finally {
+    try {
+      if ($imported -and -not $keep) {
+        if ($backup) { $null = $blocks.Import([IO.FileInfo]$backup, $override) }
+        else { foreach ($item in $objects) { $item.Delete() } }
+        $result.rolledBack = $true
+        # Reimporting the original XML marks the block inconsistent until V16 compiles it again.
+        $restored = Get-V16CompileResult $plc.software $plc.name
+        $result.rollbackCompiled = $restored.errors -eq 0 -and $restored.state -ne 'Error'
+      }
+    } catch {
+      $result.rollbackError = $_.Exception.GetBaseException().Message
+      if ($Session) { $Session.saveBlocked = $true }
+    } finally {
+      if ($backup) { [IO.File]::Delete($backup) }
+    }
   }
   return $result
 }

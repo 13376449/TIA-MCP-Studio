@@ -253,7 +253,7 @@ export function classifyToolRisk(toolName, args = {}) {
   const lower = rawLower.startsWith('bridge_') ? rawLower.slice('bridge_'.length) : rawLower;
   const compact = lower.replace(/[_-]/g, '');
   const rawCompact = rawLower.replace(/[_-]/g, '');
-  if (lower === 'scaffold_project' && rawLower.startsWith('bridge_')) {
+  if (rawLower === 'bridge_scaffold_project' || rawLower === 'bridge_build_lad_block') {
     return args.dryRun === false ? TOOL_RISK_LEVELS.WRITE : TOOL_RISK_LEVELS.READ;
   }
   if (rawLower === 'bridge_session_status' || (rawLower === 'bridge_build_and_import_scl' && args.dryRun === true)) {
@@ -316,7 +316,7 @@ export function shouldRequirePreflight(effectiveToolName, args = {}, riskLevel) 
     return false;
   }
   const lower = effectiveToolName.toLowerCase();
-  if (['bridge_build_and_import_scl', 'bridge_import_hmi_tags', 'bridge_import_hmi_screen'].includes(lower)) {
+  if (['bridge_build_and_import_scl', 'bridge_build_lad_block', 'bridge_import_hmi_tags', 'bridge_import_hmi_screen'].includes(lower)) {
     return false;
   }
   if (lower.includes('scl')) {

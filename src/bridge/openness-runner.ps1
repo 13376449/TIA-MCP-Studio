@@ -29,7 +29,8 @@
     'build_and_import_scl',
     'import_hmi_tags',
     'import_hmi_screen',
-    'compile_hmi'
+    'compile_hmi',
+    'build_lad_block'
   )]
   [string]$Action = 'probe',
   [string]$Version = '21',
@@ -63,10 +64,17 @@ function Write-JsonResult {
     'import_scl','import_block_xml','import_tags','import_udt','set_profinet',
     'delete_device','delete_block','delete_tag_table','delete_tag','delete_udt'
   )) {
-    $project.Save()
+    Save-OpennessProject
     $Payload.saved = $true
   }
   $Payload | ConvertTo-Json -Depth 24 -Compress
+}
+
+function Save-OpennessProject {
+  if ($Session -and $Session.saveBlocked) {
+    throw 'Close the V16 session before saving because a LAD rollback failed.'
+  }
+  $project.Save()
 }
 
 function Find-OpennessTarget {
@@ -398,7 +406,7 @@ try {
   }
 
   $useV16Session = $target.version -eq '16'
-  if ($Action -in @('scaffold_project','session_start','build_and_import_scl','import_hmi_tags','import_hmi_screen','compile_hmi') -and -not $useV16Session) {
+  if ($Action -in @('scaffold_project','session_start','build_and_import_scl','import_hmi_tags','import_hmi_screen','compile_hmi','build_lad_block') -and -not $useV16Session) {
     throw "$Action requires TIA Portal V16."
   }
   $owned = $Headless -or $Session -or ($useV16Session -and $Action -eq 'scaffold_project')
@@ -908,10 +916,14 @@ try {
     Write-JsonResult (Invoke-V16Scaffold $portal $SpecPath)
     return
   }
-  if ($Action -in @('build_and_import_scl','import_hmi_tags','import_hmi_screen','compile_hmi')) {
+  if ($Action -in @('build_and_import_scl','import_hmi_tags','import_hmi_screen','compile_hmi','build_lad_block')) {
     . (Join-Path $PSScriptRoot 'v16-project-actions.ps1')
     $saveRequested = $Save -eq 'true'
-    $result = if ($Action -eq 'build_and_import_scl') { Invoke-V16SclBuild } else { Invoke-V16HmiAction }
+    $result = switch ($Action) {
+      'build_and_import_scl' { Invoke-V16SclBuild }
+      'build_lad_block' { Invoke-V16LadBuild }
+      default { Invoke-V16HmiAction }
+    }
     $result.action = $Action
     $result.version = $target.version
     $result.projectName = [string]$project.Name
@@ -1262,7 +1274,7 @@ try {
       }
     }
     'save' {
-      $project.Save()
+      Save-OpennessProject
       Write-JsonResult @{
         ok = $true
         action = 'save'
@@ -1272,7 +1284,7 @@ try {
       }
     }
     'archive_project' {
-      $project.Save()
+      Save-OpennessProject
       $projDir = $project.Path.Directory.FullName
       $defaultParent = if ($project.Path.Directory.Parent) { $project.Path.Directory.Parent.FullName } else { [System.IO.Path]::GetTempPath() }
       $defaultArchiveRoot = Join-Path $defaultParent 'TIA_Archives'

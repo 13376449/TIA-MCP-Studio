@@ -7,6 +7,26 @@ The block DSL is a JSON object accepted by `validateLadBlockSpec` in
 The builder throws a `TypeError` for invalid input and returns deterministic
 SimaticML for valid input.
 
+## V16 MCP tool
+
+`bridge_build_lad_block` accepts this object as `spec`. The default call
+validates it offline and returns `validation` and `xmlContent`. Pass
+`dryRun: false` to import into the V16 project. Specify `projectPath`
+or open the project with `bridge_session_start`. Use `plcName` to select
+a PLC when the project contains more than one.
+
+The tool uses the existing session by default. Set `useSession: false`
+and provide `projectPath` for a one-shot invocation. Actual imports use
+Override and compile the selected PLC by default. A successful call can
+save the project with `save: true`. To import without compiling, pass
+`compile: false` in a persistent session and compile before saving.
+
+The import response reports `stage`, `imported`, `compiled`, and `saved`.
+Compile responses keep the native counters, message tree, and flat messages.
+`parsedDiagnostics` adds `compiledOk`, `errorCount`, `warningCount`,
+`diagnostics`, and `repairHint`. A failed compile leaves the project
+unsaved and the response reports whether the imported block was rolled back.
+
 ## Blocks and interfaces
 
 | Field | Value |
@@ -71,7 +91,7 @@ following instruction receives `Q` or `QU`. An IEC `instance` is
 `{ "scope": "global", "name": "Timer_DB" }` for a project DB. The Static
 declaration must match the instruction or the equivalent generic IEC type,
 such as `TON_TIME` or `IEC_TIMER`. In FB Static, `TON_TIME`, `TOF_TIME`,
-`TP_TIME`, and `CTU_INT` default to member version `1.0` and have an
+`TP_TIME`, `CTU_INT`, `CTD_INT`, and `CTUD_INT` default to member version `1.0` and have an
 auto-generated `None` section with the native IEC members. Set
 `remanence: "Retain"` explicitly when the value should survive a restart.
 An explicit `sections` array of `{ name, members }` entries overrides the
@@ -140,8 +160,9 @@ confirm `Part.Version="1.0"` for `TON`, `TOF`, `TP`, and `CTU`, and no
   named parameter wires. The local FB call includes its Static instance.
 
 The original fixtures were reimported and compiled in V16 with zero errors
-and warnings. The generated XML was compared offline. `CTD` and `CTUD`
-default to no `Part.Version` and lack native samples. Other cases outside the
-fixtures include global instance DBs, nested intermediate `O` merges,
+and warnings. On CPU 1212C V4.4, both `CTD` and `CTUD` compiled with
+`Part.Version` omitted or set to `1.0`. V16 re-exported both as `1.0`
+in either case. The builder follows that native output. Other cases outside
+the fixtures include global instance DBs, nested intermediate `O` merges,
 connected call and arithmetic ENO, and the remaining comparison and
 arithmetic instructions.

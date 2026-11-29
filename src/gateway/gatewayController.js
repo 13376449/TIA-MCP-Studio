@@ -600,7 +600,7 @@ export function createGatewayController({
       error.code = ERROR_CODES.VERSION_MISMATCH;
       throw error;
     }
-    const sessionPath = targetVersion === 16 ? bridge?.getSessionStatus?.().projectPath : undefined;
+    const sessionPath = targetVersion === 16 ? bridge?.getSessionStatus?.()?.projectPath : undefined;
 
     const runner = async () => {
       if (isBridgeTool) {

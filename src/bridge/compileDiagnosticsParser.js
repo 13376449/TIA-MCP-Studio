@@ -11,12 +11,12 @@ const MESSAGE_PREFIX = /^\s*(?:\[(Error|Warning|Info)\]|\b(Error|Warning|Info)\b
 const CATEGORY_HINTS = [
   {
     category: 'syntax',
-    pattern: /\bsyntax\b|\bparse(?:r| error| error)?\b|unexpected (?:token|symbol)|invalid (?:token|syntax)|fehlendes token/i,
+    pattern: /\bsyntax\b|\bparse(?:r| error)?\b|unexpected (?:token|symbol)|invalid (?:token|syntax)|fehlendes token|语法错误|表达式缺失/i,
     hint: 'Check the instruction spelling, delimiters, operand order, and the compiler location shown.'
   },
   {
     category: 'undefined-symbol',
-    pattern: /\bundefined\b|\bundeclared\b|unknown (?:identifier|symbol|variable|tag)|not declared|cannot be resolved/i,
+    pattern: /\bundefined\b|\bundeclared\b|unknown (?:identifier|symbol|variable|tag)|not (?:declared|defined)|cannot be resolved|未定义|未声明|无法解析/i,
     hint: 'Declare the symbol in the block or HMI tag table, then verify its spelling and scope.'
   },
   {
@@ -81,8 +81,8 @@ function locationValue(value) {
 }
 
 function parseLocation(message) {
-  const line = message.match(/\b(?:line|zeile)\s*[:#]?\s*(\d+)(?:\s*[,;:]\s*(?:column|col|spalte)\s*[:#]?\s*(\d+))?/i);
-  const network = message.match(/\bnetwork\s*[:#]?\s*(\d+)\b/i);
+  const line = message.match(/(?:\b(?:line|zeile)|行(?:号)?)\s*[:#：]?\s*(\d+)(?:\s*[,;:，；：]\s*(?:column|col|spalte|列(?:号)?)\s*[:#：]?\s*(\d+))?/i);
+  const network = message.match(/(?:\b(?:network|netzwerk)|(?:程序)?网络(?:段)?)\s*[:#：]?\s*(\d+)\b/i);
   return {
     line: line ? Number(line[1]) : undefined,
     column: line?.[2] ? Number(line[2]) : undefined,
@@ -115,11 +115,13 @@ function repairHint(category, message) {
 }
 
 function targetOf(item, message) {
-  const explicit = scalar(getValue(item, ['Target', 'ObjectName', 'BlockName', 'ScreenName', 'Block', 'Screen', 'Path']));
+  const explicit = scalar(getValue(item, ['Target', 'ObjectName', 'BlockName', 'ScreenName', 'Block', 'Screen']));
   if (explicit) return explicit;
+  const path = scalar(getValue(item, ['Path']));
+  if (path && parseLocation(path).network === undefined) return path;
   const qualified = message.match(/\b(PLC|HMI)\s+(?:(block|screen)\s+)?["']?([\p{L}_][\p{L}\p{M}\p{N}_. ]*)["']?/iu);
   if (qualified) return compact(qualified[1] + ' ' + (qualified[2] ? qualified[2] + ' ' : '') + qualified[3]);
-  const named = message.match(/\b(?:block|screen|DB)\s+["']?([\p{L}_][\p{L}\p{M}\p{N}_.]*)["']?/iu);
+  const named = message.match(/\b(?:block|screen|DB)\s+(?!(?:was|is|has|cannot|not)\b)["']?([\p{L}_][\p{L}\p{M}\p{N}_.]*)["']?/iu);
   return named?.[1] ?? null;
 }
 
@@ -203,15 +205,14 @@ export function parseCompileDiagnostics(rawResult) {
     }
     const ownSeverity = severityOf(getValue(node, SEVERITY_KEYS));
     const inherited = ownSeverity ?? inheritedSeverity;
-    const nodeTarget = scalar(getValue(node, [
-      'Target', 'ObjectName', 'BlockName', 'ScreenName', 'Block', 'Screen', 'Path'
-    ])) ?? inheritedTarget;
+    const nodeTarget = targetOf(node, '') ?? inheritedTarget;
     const ownLocation = locationValue(node);
     const location = locationValue(getValue(node, ['Location', 'SourceLocation', 'Position']));
+    const pathLocation = parseLocation(scalar(getValue(node, ['Path'])) ?? '');
     const nodeLocation = {
-      line: location.line ?? ownLocation.line ?? inheritedLocation.line,
-      column: location.column ?? ownLocation.column ?? inheritedLocation.column,
-      network: location.network ?? ownLocation.network ?? inheritedLocation.network
+      line: location.line ?? ownLocation.line ?? pathLocation.line ?? inheritedLocation.line,
+      column: location.column ?? ownLocation.column ?? pathLocation.column ?? inheritedLocation.column,
+      network: location.network ?? ownLocation.network ?? pathLocation.network ?? inheritedLocation.network
     };
     for (const key of CHILD_KEYS) {
       const value = getValue(node, [key]);
@@ -237,9 +238,9 @@ export function parseCompileDiagnostics(rawResult) {
 
     const parsedLocation = parseLocation(message);
     const mergedLocation = {
-      line: location.line ?? ownLocation.line ?? parsedLocation.line ?? inheritedLocation.line,
-      column: location.column ?? ownLocation.column ?? parsedLocation.column ?? inheritedLocation.column,
-      network: location.network ?? ownLocation.network ?? parsedLocation.network ?? inheritedLocation.network
+      line: location.line ?? ownLocation.line ?? parsedLocation.line ?? nodeLocation.line,
+      column: location.column ?? ownLocation.column ?? parsedLocation.column ?? nodeLocation.column,
+      network: location.network ?? ownLocation.network ?? pathLocation.network ?? parsedLocation.network ?? inheritedLocation.network
     };
     const category = categoryOf(message, scalar(getValue(node, ['Category', 'Classification'])));
     diagnostics.push({

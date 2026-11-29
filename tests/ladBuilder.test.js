@@ -122,6 +122,9 @@ test('builds CTU, CTD, CTUD and fans out QU through one wire', () => {
       QU: global('UpDone'), QD: global('DownDone'), CV: global('Count') }, coil(global('UpLamp'))]
   ));
   const networks = [...xml.matchAll(/<FlgNet\b.*?<\/FlgNet>/g)].map(([network]) => network);
+  for (const [index, op] of ['CTU', 'CTD', 'CTUD'].entries()) {
+    assert.match(networks[index], new RegExp('<Part Name="' + op + '" Version="1.0"'));
+  }
   const [uid] = ids(networks[2], 'CTUD');
   const source = pin(uid, 'QU');
   const wires = wireElements(networks[2]);

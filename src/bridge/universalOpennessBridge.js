@@ -10,6 +10,9 @@ import { validateV16Scaffold } from './v16ScaffoldSpec.js';
 import { V16_ONLY_ACTIONS } from './v16Tools.js';
 import { createV16SessionManager } from './v16SessionManager.js';
 import { preflightScl } from '../gateway/preflightScl.js';
+import { validateLadBlockSpec } from './ladSpec.js';
+import { buildLadBlockXml } from './ladXmlBuilder.js';
+import { parseCompileDiagnostics } from './compileDiagnosticsParser.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -53,8 +56,30 @@ const CONTENT_IMPORT_ACTIONS = new Set([
   'import_hmi_screen',
 ]);
 const SCL_BUILD = 'build_and_import_scl';
+const LAD_BUILD = 'build_lad_block';
+const DIAGNOSTIC_ACTIONS = new Set([SCL_BUILD, LAD_BUILD, 'compile_hmi']);
 const HMI_IMPORTS = new Set(['import_hmi_tags', 'import_hmi_screen']);
 const SINGLE_SHOT_ACTIONS = new Set(['probe', 'list_projects', 'scaffold_project']);
+
+function normalizeCompileResult(result) {
+  const failed = result.ok === false;
+  // Prefer the tree for locations and pass only one representation of each message.
+  const messages = result.messageTree?.length ? result.messageTree : result.messages ?? [];
+  const parsed = parseCompileDiagnostics({
+    state: result.state ?? (failed ? 'Error' : undefined),
+    errorCount: result.errors,
+    warningCount: result.warnings,
+    target: result.blockName || result.name,
+    messages: messages.length ? messages : failed ? [{ state: 'Error', description: result.error }] : [],
+  });
+  // The V16 counters are authoritative. Some tree nodes repeat the final error as a summary.
+  if (Number.isInteger(result.errors)) parsed.errorCount = result.errors;
+  if (Number.isInteger(result.warnings)) parsed.warningCount = result.warnings;
+  if (result.stage === 'save' && result.compiled === true) parsed.compiledOk = true;
+  parsed.repairHint = parsed.diagnostics.find(({ severity }) => severity === 'error')?.repairHint
+    ?? parsed.diagnostics.find(({ severity }) => severity === 'warning')?.repairHint ?? null;
+  return parsed;
+}
 
 /**
  * 将内存中的 SCL/XML 源码补齐 UTF-8 BOM 后落盘到临时目录供 Openness 导入
@@ -119,6 +144,26 @@ export function createUniversalBridge(options = {}) {
     if (action === 'session_status') return { ok: true, action, version, ...session.status() };
     if (action === 'session_close') return { ok: true, action, version, ...(await session.close()) };
 
+    if (action === LAD_BUILD) {
+      for (const key of ['dryRun', 'compile', 'save', 'useSession']) {
+        if (params[key] !== undefined && typeof params[key] !== 'boolean') {
+          return failure(`${key} must be a boolean.`);
+        }
+      }
+      const validation = validateLadBlockSpec(params.spec);
+      if (!validation.valid) return { ...failure('Invalid LAD block spec.'), stage: 'preflight', validation };
+      if (params.dryRun !== false) {
+        return {
+          ok: true, action, version, stage: 'preflight', dryRun: true, validation,
+          blockName: params.spec.name, xmlContent: buildLadBlockXml(params.spec),
+        };
+      }
+      if (params.save === true && params.compile === false) return failure('Saving requires a successful compile.');
+      if (!params.projectPath && (params.useSession === false || !session.status().projectPath)) {
+        return failure('Set projectPath or open a project in the persistent V16 session.');
+      }
+    }
+
     let preflight;
     if (action === SCL_BUILD) {
       try {
@@ -167,6 +212,10 @@ export function createUniversalBridge(options = {}) {
     }
 
     const effectiveParams = { ...params };
+    if (action === LAD_BUILD) {
+      effectiveParams.blockName = params.spec.name;
+      effectiveParams.autoCompile = params.compile !== false;
+    }
     let generatedSourcePath = '';
 
     // 针对导入动作：若传入内存 content/sclContent/xmlContent 且未提供有效磁盘 sourcePath，自动补 UTF-8 BOM 落盘
@@ -255,9 +304,14 @@ export function createUniversalBridge(options = {}) {
         fs.writeFileSync(specPath, JSON.stringify(scaffold.spec), 'utf8');
         args.push('-SpecPath', specPath);
       }
+      if (action === LAD_BUILD) {
+        generatedSourcePath = materializeImportContent(action, buildLadBlockXml(params.spec), effectiveParams);
+        addArgument('-SourcePath', generatedSourcePath);
+      }
       const timeout = effectiveParams.timeoutMs || (scaffold ? 300000 : version === '16' ? 120000 : 25000);
       let parsed;
-      const useSession = version === '16' && !dryRun && !params.oneShot && !SINGLE_SHOT_ACTIONS.has(action);
+      const useSession = version === '16' && !dryRun && !params.oneShot &&
+        (action !== LAD_BUILD || params.useSession !== false) && !SINGLE_SHOT_ACTIONS.has(action);
       if (action === 'session_start' || useSession) {
         parsed = await session.run(action, workerArgs, timeout);
       }
@@ -280,6 +334,7 @@ export function createUniversalBridge(options = {}) {
         };
       }
       if (preflight) parsed.preflight = preflight;
+      if (DIAGNOSTIC_ACTIONS.has(action)) parsed.parsedDiagnostics = normalizeCompileResult(parsed);
       if (generatedSourcePath && !V16_ONLY_ACTIONS.has(action) && !parsed.generatedSourcePath) {
         parsed.generatedSourcePath = generatedSourcePath;
       }

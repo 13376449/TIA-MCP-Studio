@@ -9,7 +9,7 @@ export const V16_LAD_PROFILE = Object.freeze({
     'Contact', 'Coil', 'SCoil', 'RCoil', 'O', 'PBox', 'NBox',
     'TON', 'TOF', 'TP', 'CTU', 'CTD', 'CTUD',
     'Eq', 'Ne', 'Gt', 'Ge', 'Lt', 'Le', 'Move', 'Convert', 'Add', 'Sub', 'Mul', 'Div', 'Calc'
-  ].map((op) => [op, ['TON', 'TOF', 'TP', 'CTU'].includes(op) ? '1.0' : null]))),
+  ].map((op) => [op, ['TON', 'TOF', 'TP', 'CTU', 'CTD', 'CTUD'].includes(op) ? '1.0' : null]))),
   iecPins: Object.freeze({
     TON: Object.freeze({ enter: 'IN', leave: 'Q', inputs: 'PT', outputs: 'Q ET' }),
     TOF: Object.freeze({ enter: 'IN', leave: 'Q', inputs: 'PT', outputs: 'Q ET' }),
@@ -40,10 +40,11 @@ const boxOps = new Set(['Move', 'Convert', 'Add', 'Sub', 'Mul', 'Div', 'Calc']);
 const scope = { local: 'LocalVariable', global: 'GlobalVariable' };
 const fbInstanceSections = new Set(['Input', 'Output', 'InOut', 'Static']);
 const timerMembers = [['PT', 'Time'], ['ET', 'Time'], ['IN', 'Bool'], ['Q', 'Bool']];
+const counterMembers = ['CU', 'CD', 'R', 'LD', 'QU', 'QD'].map((name) => [name, 'Bool'])
+  .concat([['PV', 'Int'], ['CV', 'Int']]);
 const iecStaticMembers = new Map([
   ['TON_TIME', timerMembers], ['TOF_TIME', timerMembers], ['TP_TIME', timerMembers],
-  ['CTU_INT', ['CU', 'CD', 'R', 'LD', 'QU', 'QD'].map((name) => [name, 'Bool'])
-    .concat([['PV', 'Int'], ['CV', 'Int']])]
+  ['CTU_INT', counterMembers], ['CTD_INT', counterMembers], ['CTUD_INT', counterMembers]
 ]);
 
 function buildNetwork(rung, profile, members) {
