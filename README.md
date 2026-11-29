@@ -1,28 +1,30 @@
-# TIA MCP Studio — 西门子博途（TIA Portal V16–V21）多版本 MCP 统一可视化桌面平台
+# TIA MCP Studio
 
-**TIA MCP Studio** 是一款面向西门子博途（TIA Portal **V16–V21**）的一体化 Windows 桌面控制与 AI 工程协作平台。项目整合了 GitHub 社区 14 个优秀 Openness / MCP 开源项目核心能力，通过独立 Electron 桌面窗口提供：**多版本自动探测与严格版本隔离**、**24 项 Universal Openness Bridge 原生动作**、**三级安全审核闸门**、**内置多模型 AI Agent 工作台** 以及 **单文件便携版 `.exe` 开箱即用交付**。
+**TIA MCP Studio** 是一个面向西门子博途（TIA Portal **V16–V21**）的 Windows 统一 MCP 网关、Openness 自动化桥接层与 Electron 桌面控制平台。项目基于 Node.js（ESM，运行时零第三方 npm 依赖）与 PowerShell/C# Openness 桥接实现，支持外部 MCP 客户端（通过 Stdio）以及内置多模型 AI 工作台，以受控方式完成博途工程探测、代码生成、编译诊断与归档。
 
 - **GitHub 仓库**：[13376449/TIA-MCP-Studio](https://github.com/13376449/TIA-MCP-Studio)
-- **最新便携版 EXE 下载**：[Releases v3.2.0 (`TIA-MCP-Studio-Portable-3.1.0.exe`)](https://github.com/13376449/TIA-MCP-Studio/releases/tag/v3.2.0)
-- **项目进度与流程看板**：[当前版本 · TIA Project](https://github.com/users/13376449/projects/1)
+- **历史便携版发布页**：[Releases](https://github.com/13376449/TIA-MCP-Studio/releases)（注：当前 `main` 已合入 V16 常驻会话、LAD 与经典 HMI 构建闭环，便携版 `.exe` 需按本文指南重新打包）
 
-> **版本状态：** `v3.1.0`。仓库已包含桌面入口、服务端、网关、探测器、桥接层、前端界面与端到端测试；项目仍主要面向 Windows + 本机 TIA Portal 环境。
+---
 
-## 一、核心特性总览
+## 一、项目整体评估
 
-1. **多版本自动探测与严格版本隔离（V16–V21）**
-   - 自动扫描 64/32 位注册表、运行中 `Siemens.Automation.Portal.exe` 进程、环境变量与标准磁盘目录，精准识别本机安装的博途版本与 Openness PublicAPI DLL（兼容 V16 无 `\net48` 目录结构与 V21 模块化 DLL 拆分）。
-   - **严禁跨版本混用 MCP**：网关、工具目录（`searchTools`）、AI Agent 与 Stdio MCP 代理均内置版本隔离闸门。在 V16–V19 环境下自动锁定 `universal-bridge` 引擎，物理拦截任何 `minVersion >= 20` 的高版本 MCP 工具（如 `DeleteDevice`、`DeletePlcTagTable`），返回结构化 `VERSION_MISMATCH` 错误并自动推荐对应的 V16 原生 Bridge 动作；同时禁止在 V16 环境下拉起 V21 `TiaMcpServer.exe` Worker。
-2. **24 项 Universal Openness Bridge 原生动作（V16–V21 全兼容）**
-   - 基于纯 C# `OpennessAssemblyResolver`（`[ThreadStatic]` 防重入 + `-STA` 单线程单元 + `IDisposable` 释放），彻底根治 PowerShell 5.1 回调触发 `StackOverflowException` 的顽疾。
-   - 覆盖工程连接、项目树深度下钻（PLC 块/变量表/UDT/HMI）、程序块导出（支持 `AutoCompile` 自动编译不一致块 + 离线逻辑解析）、内存源码导入（自动补 UTF-8 BOM + 语法预检，无需手动写磁盘文件）、压缩归档、交叉引用查询、PROFINET 规划下发与 **5 项受控删除动作**。
-3. **三级安全审核与工程保护体系**
-   - 默认冷启动为 **`read-only`（只读审计）**，可在标题栏一键切换 **`read-write`（受控写 + 高危操作人工审批队列）** 与 **`full`（完全模式）**。
-   - 配套 **单项目写锁**、**SCL / S7DCL / SimaticML XML 多格式源码预检**、**工程快照备份与回滚**、**JSONL/Markdown 审计报告** 及 **TIA 防丢档定时自动保存守护**。
-4. **独立 AI Agent 工作台与全局副驾抽屉**
-   - 内置原生桌面端 AI 工作台（及 420px 全局右侧副驾），支持用户自行填写 API Key 接入任意主流大模型：**DeepSeek / OpenAI / 智谱 GLM / 通义千问 / 硅基流动 / Anthropic Claude / Google Gemini / 本地 Ollama**（原生 `fetch` SSE 流式 + 多轮函数调用 + 8 步 Agentic Loop + 审批挂起与续跑）。
-5. **现代工业暗色原生桌面体验（Electron）**
-   - 无边框融合标题栏（42px），5 大清晰功能分区（首页体检 / AI 工作台 / 引擎与路由 / 工程工具箱 / 系统与安全），支持独立 `.exe` 双击直接运行，无需手动启动浏览器。
+对当前 `main` 分支全量代码、测试与实机联调结果的客观评估如下：
+
+### 1. 已跑通并具备实用价值的能力
+- **多版本探测与严格版本隔离（V16–V21）**：通过注册表、运行进程与磁盘路径兜底识别本机博途版本与 Openness PublicAPI（兼容 V16 无 `\net48` 结构与 V21 模块化拆分）。在 V16–V19 环境下自动锁定 `universal-bridge`，物理拦截 `minVersion >= 20` 的工具调用并返回结构化 `VERSION_MISMATCH` 错误。
+- **V16 离线自动编程完整闭环**：在原有 24 项通用 Bridge 动作基础上，新增 **10 项 V16 专用工具**，打通 **常驻无界面会话 → JSON DSL 确定性生成 SimaticML XML → 导入 → 编译 → 归一化诊断与失败回滚 → 保存重开回读** 的完整链路：
+  - **性能可用**：借助长驻 PowerShell Worker 与 Windows Job Object（`v16PortalProcessJob.cs`），工程读取从冷启 `15.79s` 降至同会话 `0.20s`，SCL/LAD/经典 HMI 覆写编译稳定在 `1.2s–3.0s`，关闭或异常终止无僵尸 `Siemens.Automation.Portal` 进程残留。
+  - **LAD 梯形图主力支持**：通过确定性编译器 `ladXmlBuilder.js`（JSON DSL → V16 SimaticML），避免大模型手写脆弱 XML；已对照 V16 原生导出黄金样本完成 18 网络契约回归，覆盖触点/串并联/线圈/沿检测、IEC 定时器（`TON`/`TOF`/`TP`）与计数器（`CTU`/`CTD`/`CTUD`）、比较/算术/`Calc`/`Move`/`Convert` 及自定义 `FC`/`FB` 调用，在 V16 虚拟机实测编译 **0 错误、0 警告**，编译失败自动回滚。
+  - **经典 WinCC Advanced/Comfort HMI 自动化**：通过 `classicHmiXmlBuilder.js` 支持变量表及 4 类常用控件（只读/读写 I/O 域、静态文本、带 `SetBit`/`ResetBit`/`InvertBit`/`ActivateScreen` 事件按钮、可见性与两段颜色外观动画），内置画面编号冲突预检，在 TP700 Comfort 样板实测编译 **0 错误、0 警告**。
+- **工程安全与治理底座**：默认 `read-only` 冷启动、三级安全模式（`read-only` / `read-write` / `full`）、高危删除强制人工审批、单项目写锁、多格式源码预检（SCL/S7DCL/XML 自动补 UTF-8 BOM 与保留字检查）、快照备份与审计日志。
+- **可验证的自动化测试基线**：`tests/` 共 12 个测试文件，其中 **11 组纯离线单元测试（111 项用例）全部通过（111/111）**，覆盖探测、桥接、网关门禁、Agent 协议、HTTP/SSE 服务、常驻会话边界、LAD/HMI XML 编译器及编译诊断解析器。
+
+### 2. 当前已知边界与待演进项
+- **V16 硬件与集成连接仍基于样板起步**：受限于 V16 经典 HMI Openness 对集成连接的原生限制，`bridge_scaffold_project` 及经典 HMI 联调基于随仓库交付的 `examples/V16PanelTemplate.zip`（CPU 1212C V4.4 + TP700 Comfort），尚不支持纯 API 从零组装复杂第三方硬件机架与集成连接。
+- **聚焦离线工程态，未覆盖在线调试**：V16 侧尚未实现 `DownloadToPlc`、PLCSIM 在线监控、WatchTable 强置值与 WinCC Runtime 运行时读写（另注：读取诊断缓冲区与切换 CPU `RUN`/`STOP` 属于 Openness API 本身限制，需走 OPC UA / S7 通道）。
+- **桌面前端尚未专项适配 V16 新高阶工具**：`src/ui/` 当前提供 5 大基础分区与 AI 副驾抽屉，界面排版美化及针对 LAD/经典 HMI 构建器、V16 常驻会话的专用可视面板仍待下一阶段前端开发补齐。
+- **打包基线与版本同步**：`package.json` 版本号目前为 `3.1.0`，`tests/e2e.test.js` 依赖本地 Electron 二进制及 `dist/release` 打包产物；合并 V16 新特性后需运行 `npm run build:exe` 生成新版便携 EXE。
 
 ---
 
@@ -30,18 +32,22 @@
 
 ```mermaid
 flowchart TD
-    UI["Electron 独立桌面窗口 (src/desktop + src/ui)<br/>首页体检 | AI 工作台 | 引擎路由 | 工程工具箱 | 系统安全"]
-    HTTP["控制面 HTTP + SSE 服务 (src/server)<br/>apiRouter / httpServer / store"]
-    AGENT["独立 AI Agent 引擎 (src/agent)<br/>OpenAI / Anthropic / Gemini / Ollama<br/>ToolBridge + 8步编排 + 审批续跑"]
-    STDIO["外部客户端 Stdio MCP 代理<br/>(src/gateway/mcpStdioServer.js)"]
+    UI["Electron 桌面端 / Web UI (src/desktop + src/ui)<br/>首页体检 | AI 助手 | 博途引擎 | PLC 工具箱 | 安全与系统"]
+    HTTP["HTTP + SSE 控制面服务 (src/server)<br/>httpServer / apiRouter / store"]
+    AGENT["内置 AI Agent 引擎 (src/agent)<br/>OpenAI / Anthropic / Gemini / Ollama 流式调用与审批续跑"]
+    STDIO["外部客户端 Stdio MCP 入口<br/>src/gateway/mcpStdioServer.js"]
 
-    GW["统一安全网关与版本隔离闸门 (src/gateway)<br/>accessGate | VERSION_MISMATCH 隔离 | preflightSource<br/>writeLock | approvalQueue | snapshot | auditLogger | autoSaveGuard"]
-    DET["环境探测与版本路由 (src/detector)<br/>windowsProbe | scanner | router | doctor | capabilityMatrix"]
+    GW["统一安全网关与版本隔离层 (src/gateway)<br/>accessGate | VERSION_MISMATCH 隔离 | preflightSource<br/>writeLock | approvalQueue | snapshot | auditLogger | autoSaveGuard"]
+    DET["环境探测与能力矩阵 (src/detector)<br/>windowsProbe | scanner | router | doctor | capabilityMatrix"]
 
-    BRIDGE["Universal Openness Bridge (V16–V21)<br/>src/bridge/openness-runner.ps1 (纯 C# AssemblyResolver)<br/>24 项原生 Openness 动作"]
-    V21["V20/V21 原生 Openness MCP Worker<br/>runtime/v21/TiaMcpServer.exe (238+ 工具)"]
+    subgraph V16_CORE["Universal Openness Bridge 与 V16 专用闭环 (src/bridge)"]
+        DSL["确定性 XML 编译器与诊断解析<br/>ladXmlBuilder | classicHmiXmlBuilder | compileDiagnosticsParser"]
+        SESS["V16 常驻无界面会话底座<br/>v16SessionManager + v16-session-worker.ps1 + v16PortalProcessJob.cs"]
+        RUN["单次 Openness Runner (V16–V21 24项动作)<br/>openness-runner.ps1 + v16-project-actions.ps1 + v16-scaffold.ps1"]
+    end
 
-    TIA["本地 TIA Portal 实例 (V16 / V17 / V18 / V19 / V20 / V21)"]
+    V21["V20/V21 原生 MCP Worker<br/>upstream/.../runtime/v21/TiaMcpServer.exe (238+ 工具)"]
+    TIA["本地 TIA Portal 实例 (V16 – V21)"]
 
     UI --> HTTP
     HTTP --> AGENT
@@ -51,170 +57,183 @@ flowchart TD
     AGENT --> DET
     STDIO --> GW
 
-    GW -->|"V16–V19 强制隔离 / bridge_* 动作"| BRIDGE
+    GW -->|"V16–V19 强制隔离 / bridge_* 工具"| V16_CORE
     GW -->|"仅 V20/V21 且版本一致"| V21
-    BRIDGE --> TIA
+    DSL --> SESS
+    DSL --> RUN
+    SESS --> TIA
+    RUN --> TIA
     V21 --> TIA
 ```
 
 ---
 
-## 三、多版本支持与严格版本隔离策略
+## 三、多版本支持与隔离策略
 
-| 博途主版本 | 匹配引擎 | PublicAPI 目录特征 | 可用工具范围 | 跨版本混用防护 |
+| 博途主版本 | 引擎路由 | PublicAPI 目录特征 | 可用能力范围 | 跨版本防护 |
 | :--- | :--- | :--- | :--- | :--- |
-| **V16** | `universal-bridge`（原生槽位 `v16`） | `PublicAPI\V16\Siemens.Engineering.dll`（无 `net48`） | 网关内置工具 + **24 项 Bridge 动作** | 严禁调用 `minVersion>=20` 工具，拦截并返回 `VERSION_MISMATCH` + Bridge 替代建议 |
-| **V17 – V19** | `universal-bridge`（槽位 `v16_19`） | `PublicAPI\V17..V19\Siemens.Engineering.dll` | 网关内置工具 + **24 项 Bridge 动作** | 同上，且禁止拉起 V21 `TiaMcpServer.exe` |
-| **V20** | `universal-bridge` / 外部 V20 Worker | `PublicAPI\V20\`（兼容单体与模块化 DLL） | 按实际挂载引擎隔离 | Worker 版本与工程 `.apXX` 后缀不一致时拦截 |
-| **V21** | `openness-mcp-v21`（内置主力）+ Bridge | `PublicAPI\V21\net48\Siemens.Engineering.*.dll` | 238+ Openness MCP 工具 + 24 项 Bridge 动作 | Worker 版本与请求版本必须严格一致 |
+| **V16** | `universal-bridge`（原生槽位 `v16`） | `PublicAPI\V16\Siemens.Engineering.dll`（无 `net48`） | 网关内置工具 + **24 项通用 Bridge 动作** + **10 项 V16 专用工具**（常驻会话 / LAD / 经典 HMI / SCL / Scaffold） | 拦截 `minVersion >= 20` 工具，返回 `VERSION_MISMATCH`；禁止拉起 V21 Worker |
+| **V17 – V19** | `universal-bridge`（槽位 `v16_19`） | `PublicAPI\V17..V19\Siemens.Engineering.dll` | 网关内置工具 + **24 项通用 Bridge 动作** | 拦截 `minVersion >= 20` 及 `V16-only` 工具 |
+| **V20** | `universal-bridge` / 外部 V20 Worker | `PublicAPI\V20\` | 按实际挂载引擎能力暴露 | 校验工程 `.apXX` 后缀与 Worker 版本一致 |
+| **V21** | `openness-mcp-v21` + Bridge | `PublicAPI\V21\net48\Siemens.Engineering.*.dll` | **238+ V21 原生 MCP 工具** + 24 项通用 Bridge 动作 | 隐藏并拒绝 `V16-only` 工具，要求版本严格匹配 |
 
 ---
 
-## 四、Universal Openness Bridge 24 项原生动作清单
+## 四、MCP 工具清单
 
-所有动作均通过 [openness-runner.ps1](src/bridge/openness-runner.ps1) 与 [universalOpennessBridge.js](src/bridge/universalOpennessBridge.js) 实现，支持 `-DryRun` 预演：
+### 1. V16 专用自动化闭环工具（10 项，仅 V16 暴露）
 
-| 类别 | 动作名（`action`） | 网关工具名 | 风险等级 | 核心能力说明 |
-| :--- | :--- | :--- | :--- | :--- |
-| **探测连接** | `probe` | `bridge_probe_openness` | `read` | 反射加载目标版本 Openness DLL 并验证 `TiaPortal` 类型可用性 |
-| **探测连接** | `list_projects` | `bridge_list_projects` | `read` | 枚举运行中 TIA Portal 进程及已打开工程路径 |
-| **工程管理** | `open_project` | `bridge_open_project` | `high-risk` | 打开指定 `.ap16`–`.ap21` 工程 |
-| **工程管理** | `create_project` | `bridge_create_project` | `high-risk` | 创建新工程并初始化目录 |
-| **工程管理** | `save` | `bridge_save_project` | `write` | 保存当前打开的工程 |
-| **工程管理** | `archive_project` | `bridge_archive_project` | `high-risk` | 压缩归档（`ProjectArchivationMode::Compressed`），自动避开工程原目录冲突 |
-| **结构浏览** | `get_tree` | `bridge_get_project_tree` | `read` | 深度下钻遍历设备、PLC 块、变量表、UDT 与 HMI 画面（支持 `includeBlocks/Tags/Details`） |
-| **结构浏览** | `list_hardware` | `bridge_list_hardware` | `read` | 枚举硬件设备、机架与模块分类信息 |
-| **块与代码** | `export_block` | `bridge_export_block` | `read` | 导出 SimaticML XML；支持 `AutoCompile` 自动编译不一致块，并附带离线逻辑解析 |
-| **块与代码** | `import_block_xml` | `bridge_import_block_xml` | `write` | 导入 SimaticML XML 块（支持直接传内存 `content` 自动落盘导入） |
-| **块与代码** | `import_scl` | `bridge_import_scl` | `write` | 导入 SCL 源码并生成块（支持内存 `content` + 自动补 UTF-8 BOM + 语法预检） |
-| **变量/UDT** | `export_tags` | `bridge_export_tags` | `read` | 导出 PLC 变量表 XML |
-| **变量/UDT** | `import_tags` | `bridge_import_tags` | `write` | 导入 PLC 变量表 XML（支持内存 `content`） |
-| **变量/UDT** | `export_udt` | `bridge_export_udt` | `read` | 导出 PLC 数据类型（UDT） |
-| **变量/UDT** | `import_udt` | `bridge_import_udt` | `write` | 导入 PLC 数据类型（UDT，支持内存 `content`） |
-| **HMI/分析** | `export_hmi` | `bridge_export_hmi` | `read` | 导出 HMI 画面与变量表清单 |
-| **HMI/分析** | `get_cross_references` | `bridge_get_cross_references` | `read` | 优先调用 `CrossReferenceService`，不支持时自动回退 XML 符号交叉引用扫描 |
-| **网络/编译** | `set_profinet` | `bridge_set_profinet` | `high-risk` | 写入 PROFINET 设备名、IP 地址与子网掩码 |
-| **网络/编译** | `compile` | `bridge_compile_project` | `write` | 编译 PLC 软件与硬件并返回结构化错误/警告列表 |
-| **受控删除** | `delete_device` | `bridge_delete_device` | `high-risk` | 递归查找并删除指定设备（`read-only` 拦截，`read-write` 强制审批） |
-| **受控删除** | `delete_block` | `bridge_delete_block` | `high-risk` | 删除指定 PLC 程序块 OB/FB/FC/DB |
-| **受控删除** | `delete_tag_table` | `bridge_delete_tag_table` | `high-risk` | 删除指定 PLC 变量表（内置保护禁止删除 `DefaultTagTable`） |
-| **受控删除** | `delete_tag` | `bridge_delete_tag` | `high-risk` | 删除指定变量（支持 `表名::变量名` 精准定位） |
-| **受控删除** | `delete_udt` | `bridge_delete_udt` | `high-risk` | 删除指定 PLC 数据类型 UDT |
+全部定义见 [src/bridge/v16Tools.js](src/bridge/v16Tools.js) 与 [docs/V16_OPENNESS.md](docs/V16_OPENNESS.md)：
 
----
+| MCP 工具名 | 风险等级 | 核心能力与行为 |
+| :--- | :--- | :--- |
+| `bridge_session_start` | `write` | 预热 V16 PublicAPI `16.0.0.0` 无界面常驻实例并按需打开工程，返回 `workerPid`、`portalId` |
+| `bridge_session_status` | `read` | 查询当前 V16 常驻会话状态、Portal PID 与已打开工程路径 |
+| `bridge_session_close` | `write` | 关闭常驻会话并借助 Windows Job Object 干净释放 Portal 进程 |
+| `bridge_build_lad_block` | `write`（预览时 `read`） | 接收 [LAD JSON DSL](docs/V16_LAD_DSL_SPEC.md)，默认 `dryRun: true` 离线校验并预览 XML；真实执行支持导入、编译、`parsedDiagnostics` 诊断、失败自动回滚与条件保存 |
+| `bridge_build_and_import_scl` | `write`（预览时 `read`） | 一键完成 SCL 预检、生成/覆写 PLC 块、编译、归一化诊断与可选保存，编译失败不保存 |
+| `bridge_build_classic_hmi` | `write`（预览时 `read`） | 接收 [经典 HMI JSON DSL](docs/V16_CLASSIC_HMI_DSL_SPEC.md)，默认离线预览变量表与画面 XML；真实执行导入、画面编号防冲突检查、编译诊断与条件保存 |
+| `bridge_import_hmi_tags` | `write` | 独立导入/覆写 V16 经典 HMI 根变量表 XML（支持 `save: false` 暂存会话） |
+| `bridge_import_hmi_screen` | `write` | 独立导入/覆写 V16 经典 HMI 画面 XML（支持 `save: false` 暂存会话） |
+| `bridge_compile_hmi` | `write` | 独立编译指定经典 HMI 软件并返回原始消息树及 `parsedDiagnostics` |
+| `bridge_scaffold_project` | `write`（预览时 `read`） | 基于样板工程一次性创建 PLC + 经典 HMI 工程、导入对象、双侧编译、保存并重开回读校验 |
 
-## 五、完整项目演进与排障流程报告
+### 2. Universal Openness Bridge 通用动作（24 项，V16–V21 全兼容）
 
-本项目历经 5 个阶段迭代并在真实博途 V21 本机与 V16 虚拟机环境下完成多轮实机验证：
+通过 [openness-runner.ps1](src/bridge/openness-runner.ps1)（纯 C# `OpennessAssemblyResolver` 防重入 + `-STA`）与 [universalOpennessBridge.js](src/bridge/universalOpennessBridge.js) 实现：
 
-| 阶段 | 版本 | 核心交付内容 | 关键问题根因与工程修复 |
-| :--- | :--- | :--- | :--- |
-| **Phase 1：生态调研与基线建设** | `v1.0` | 拉取整合 14 个 GitHub 开源仓库，编写 `docs/TASK_SPEC.md` 与 `docs/UPSTREAM_CAPABILITIES.md`，确立 Node.js v24 统一编排架构。 | 屏蔽闭源 EULA 的 `external/tiacommander-mcp`，严格隔离用户真实 `mcp_config.json`。 |
-| **Phase 2：安全网关与多格式工具链** | `v2.0` | 实现 `accessGate` 三级安全闸门、`preflightSource` 多格式预检、`writeLock` 单项目写锁、`snapshotManager`、`auditLogger`、`blockAnalyzer`、`tableCodec` 与客户端配置同步。 | 统一前后端配置契约（`slots/slotsConfig`、`preflightEnabled/preflightSclEnabled`），确保默认冷启动 `read-only`。 |
-| **Phase 3：Electron 独立桌面与 AI Agent** | `v3.0` | 构建 Electron 原生桌面壳（42px 融合标题栏 + 自举内嵌服务）、现代工业暗色 5 大分区 UI、内置多厂商流式 AI Agent 工作台与全局副驾抽屉。 | 修复 `agentPanel` 列表事件委托拦截删除按钮的 Bug，实现 Profile 脱敏存储与审批中断续跑。 |
-| **Phase 4：V16 实机排障与 EXE 打包** | `v3.1` | 补齐 V16 原生槽位、多版本 Prewarm、PROFINET 规划校验与 Auto-Save 防丢档守护；通过 `electron-builder` 打包目录版与便携单文件 `.exe`。 | 1. **根治 `StackOverflowException`**：弃用 PowerShell ScriptBlock `AssemblyResolve`，改用纯 C# `OpennessAssemblyResolver`（`[ThreadStatic]` 防重入）+ `-STA` + `.Dispose()`；<br>2. **修复 V16 扫描误报**：`_InstalledSW` 路径为空时自动结合运行进程与标准磁盘路径兜底回填；<br>3. **打包外置资源**：`extraResources` 映射 `runtime/v21`、`bridge`、`manifest`、`templates`，解决 `asar` 无法 `spawn` 问题。 |
-| **Phase 5：严格版本隔离与 Bridge 完备化** | `v3.2` | 1. 补齐 `import_scl` 内存 `content` 导入、`archive_project` 压缩归档避冲突、`export_block` 不一致自动编译、`get_cross_references` 真实实现；<br>2. **补齐 5 项 Bridge 删除动作**（19 → 24 项）；<br>3. **全链路版本隔离闸门**（Gateway / ToolCatalog / Agent / Stdio）。 | 1. 彻底杜绝 V16 环境下检索或混用 `minVersion=20` 的 `DeleteDevice`/`DeletePlcTagTable` 等高版本 MCP 工具；<br>2. 修复 `accessGate.js` 剥离 `bridge_` 前缀，确保 `bridge_delete_*` 100% 触发 `critical` 人工审批；<br>3. 清理 Git 历史大文件并发布 `v3.2.0` GitHub Release。 |
+| 类别 | 网关工具名（对应 `action`） | 风险等级 |
+| :--- | :--- | :--- |
+| **探测与工程** | `bridge_probe_openness` (`probe`), `bridge_list_projects` (`list_projects`) | `read` |
+| **工程生命周期** | `bridge_open_project` (`open_project`), `bridge_create_project` (`create_project`), `bridge_archive_project` (`archive_project`) | `high-risk` |
+| **工程保存** | `bridge_save_project` (`save`) | `write` |
+| **结构与导出** | `bridge_get_project_tree` (`get_tree`), `bridge_list_hardware` (`list_hardware`), `bridge_export_block` (`export_block`), `bridge_export_tags` (`export_tags`), `bridge_export_udt` (`export_udt`), `bridge_export_hmi` (`export_hmi`), `bridge_get_cross_references` (`get_cross_references`) | `read` |
+| **代码与编译** | `bridge_import_block_xml` (`import_block_xml`), `bridge_import_scl` (`import_scl`), `bridge_import_tags` (`import_tags`), `bridge_import_udt` (`import_udt`), `bridge_compile_project` (`compile`) | `write` |
+| **网络配置** | `bridge_set_profinet` (`set_profinet`) | `high-risk` |
+| **受控删除** | `bridge_delete_device` (`delete_device`), `bridge_delete_block` (`delete_block`), `bridge_delete_tag_table` (`delete_tag_table`), `bridge_delete_tag` (`delete_tag`), `bridge_delete_udt` (`delete_udt`) | `high-risk` |
+
+### 3. 网关内置辅助工具
+- `preflight_scl` / `preflight_source`：SCL、S7DCL、SimaticML XML 静态编码与语法预检（自动补 UTF-8 BOM、检测非 ASCII 与保留字冲突）
+- `tia_profinet_validate`：PROFINET IP 冲突、子网一致性与 RFC 1123 设备名校验
+- `tia_autosave_control`：TIA 防丢档定时自动保存守护
+- `gateway_status`：查询安全模式、写锁、待审批队列与运行状态
 
 ---
 
-## 六、上游 14 个开源项目能力整合清单
+## 五、V16 实机联调与性能数据
 
-所有开源仓库源码均位于 `upstream/` 目录（详见 [docs/UPSTREAM_CAPABILITIES.md](docs/UPSTREAM_CAPABILITIES.md) 与 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)）：
+在 VMware Windows 10 客户机（TIA Portal V16 PublicAPI `16.0.0.0` + Node.js `24.14.1`，CPU 1212C V4.4 + TP700 Comfort 样板）完成的开发侧实机测试结果摘录（完整记录见 [docs/V16_TEST_RESULT.md](docs/V16_TEST_RESULT.md)）：
 
-| 上游项目 | 借鉴与整合的核心能力 |
+| 验证环节 | 实测指标与结果 |
 | :--- | :--- |
-| `TIA_Portal_Openness_MCP` | V21 主力预编译运行时、238+ 工具目录清单（`tools-list.json`）与 41 个蓝图模板 |
-| `tia-portal-mcp` | 三级访问控制策略（`read-only`/`read-write`/`full`）、`AssemblyResolve` 思路与注册表探测 |
-| `tiaportal-mcp` | 轻量 Openness 错误模型与连接生命周期设计 |
-| `tiaopen-mcp` | Node.js ESM + `preflight_scl` 编码 UTF-8 BOM 与关键字静态预检 |
-| `tia-portal-openness-code-snippets` | Openness V16–V20 块/变量表/UDT/硬件/归档标准调用片段 |
-| `totally-integrated-claude` | AI 辅助 PLC 工程工作流与安全提示词范式 |
-| `tia-openness` / `tia-openness-api-client` | Python/跨版本 Openness 反射封装与对象树遍历模式 |
-| `SimaticML` | SimaticML XML 块接口与网络逻辑离线解析模型 |
-| `OpennessProfinetEditor` | PROFINET IP 冲突检测、子网一致性与 RFC 1123 设备名校验规则 |
-| `tia_auto_save` | TIA Portal 防丢档定时自动保存守护机制 |
-| `tia-portal-openness-ai` | AI 生成 SCL 源码与编译诊断反馈闭环 |
-| `tia-portal-openness-unified-library` | WinCC Unified HMI 画面与库管理结构参考 |
-| `tia-linter` | PLC 命名规范、注释与工程质量静态检查规则参考 |
+| **常驻会话加速** | `get_tree` 冷启 `15.794s` → `bridge_session_start` 预热开工程 `9.477s` → 同 Portal PID 复用读取 `4.027s` / `0.201s`；关闭、EOF、强杀均零进程残留 |
+| **LAD 梯形图闭环** | 离线预览 `8ms`；8 网络 FC 导入编译保存 `3.147s`，10 网络 FB `3.096s`，含 `CTD`/`CTUD` 12 网络覆写 `1.327s`，均 **0 错误、0 警告**；故意未定义符号 `0.963s` 精准定位至 Network 1 并自动回滚（`saved=false, rolledBack=true`） |
+| **SCL 一键闭环** | 新建 `9.008s`、覆写 `1.196s`（**0 错误、0 警告**）；故意语法错误 `0.405s` 返回结构化诊断且保留原编译块未污染 |
+| **经典 HMI 闭环** | 离线预览 `5ms`；首次导入变量表+4类控件画面编译保存 `18.024s`，同会话覆写 `2.974s`（均 **0 错误、0 警告**）；重复画面编号 `0.178s` 拦截不落盘；重开回读再编译 **0 错误、0 警告** |
+| **全链路 Scaffold** | 从交付包 [examples/V16PanelTemplate.zip](examples/V16PanelTemplate.zip) 解包生成 PLC + HMI 工程，双侧编译 **0 错误、0 警告**，重开回读 `ValueField → ReadValue → PLC_Link → DemoValue` 绑定链一致 |
+| **24 项通用动作回归** | 探测、建工程、归档、导出/导入、交叉引用、PROFINET 修改及 5 项受控删除均在独立工程副本逐项通过 |
 
 ---
 
-## 七、快速上手与构建指南
+## 六、快速上手与运行指南
 
-### 方式 A：直接运行独立便携版 EXE（推荐）
+### 1. 系统要求
+- **操作系统**：Windows 10 / 11（x64）
+- **运行环境**：Node.js `>= 24.0.0`、Windows PowerShell 5.1（系统内置）
+- **博途环境**：已安装 TIA Portal V16–V21 及其 Openness 组件，且当前 Windows 用户已加入本地组 `Siemens TIA Openness`（修改用户组后需重新登录生效）
 
-1. 前往 [Releases v3.2.0](https://github.com/13376449/TIA-MCP-Studio/releases/tag/v3.2.0) 下载 `TIA-MCP-Studio-Portable-3.1.0.exe`。
-2. 确保本机已安装对应版本的 TIA Portal Openness，且当前 Windows 用户已加入 `Siemens TIA Openness` 用户组。
-3. 双击运行即可打开独立桌面窗口：
-   - 在 **首页体检** 一键扫描本机博途版本与 Openness 完整性；
-   - 在 **AI 工作台** 填入你的模型 API Key（或选择本地 Ollama）即可直接用自然语言操作博途；
-   - 默认处于 **只读模式（`read-only`）**，执行导入、修改或删除前请在右上角切换至 **受控写（`read-write`）**。
-
-### 方式 B：从源码开发、测试与打包
-
-**前置环境**：Windows 10/11、Node.js `>= 24.0.0`、PowerShell 5.1（系统内置）、已安装 TIA Portal V16–V21 中任意版本。
+### 2. 安装与启动
 
 ```powershell
-# 1. 克隆仓库并安装打包依赖（运行时零外部 npm 依赖，仅 Electron 为 devDependencies）
+# 1. 克隆仓库（运行时零第三方 npm 依赖，npm install 仅用于 Electron 桌面壳与打包）
 git clone https://github.com/13376449/TIA-MCP-Studio.git
 cd TIA-MCP-Studio
 npm install
 
-# 2. 运行全量自动化测试（50/50 单元测试 + E2E 集成测试）
-npm test
-
-# 3. 启动独立桌面窗口（开发模式）
+# 2. 启动 Electron 独立桌面窗口
 npm start
 
-# 4. 仅启动无头控制面服务（HTTP API + Web UI，默认端口 19330）
+# 3. 仅启动本地控制面服务（HTTP API + Web UI，默认端口 19330）
 npm run dev
 
-# 5. 作为标准 Stdio MCP Server 供外部客户端（Claude Desktop / Cursor / Antigravity）接入
-npm run mcp-stdio -- --read-only
+# 4. 作为标准 Stdio MCP Server 供外部 AI 客户端接入（默认只读，写入需显式传入 --read-write）
+node src/gateway/mcpStdioServer.js --read-only
+node src/gateway/mcpStdioServer.js --read-write
 
-# 6. 重新打包 Windows 目录版 + 单文件便携版 EXE（输出至 dist/release/）
+# 5. 重新打包 Windows 目录版与单文件便携版 EXE（输出至 dist/release/）
 npm run build:exe
+```
+
+### 3. V16 样板解包与端到端脚本复跑
+
+```powershell
+# 解包仓库内置的 V16 样板工程（保留完整工程目录结构）
+$templateRoot = Join-Path $env:USERPROFILE 'Documents\TiaV16Discovery'
+Expand-Archive -LiteralPath examples/V16PanelTemplate.zip -DestinationPath $templateRoot
+
+# 将解压后的 .ap16 绝对路径写入 examples/v16-scaffold.json 的 templateProjectPath 后运行：
+node scripts/test-v16-scaffold.mjs examples/v16-scaffold.json          # 离线 DryRun 校验
+node scripts/test-v16-scaffold.mjs examples/v16-scaffold.json --apply  # 真实执行并重开回读
 ```
 
 ---
 
-## 八、目录结构
+## 七、目录结构
 
 ```text
 tia-mcp-studio/
 ├── src/
-│   ├── shared/          # 运行时路径兼容（开发态/打包态）与统一契约/错误码
-│   ├── detector/        # Windows 注册表/进程/磁盘探测、多版本路由、Doctor 体检与能力矩阵
-│   ├── bridge/          # V16–V21 Universal Openness Bridge（openness-runner.ps1）与离线块解析器
-│   ├── gateway/         # 安全闸门、版本隔离、SCL/XML 预检、写锁、审批、快照、审计、PROFINET、Auto-Save、Stdio MCP
-│   ├── agent/           # 多厂商流式 AI Agent 引擎（providerClient / toolBridge / agentService）
+│   ├── bridge/          # V16–V21 通用桥接、V16 常驻会话、LAD/经典 HMI XML 编译器与编译诊断解析器
+│   ├── gateway/         # 三级安全闸门、版本隔离、多格式预检、写锁、审批、快照、审计、Stdio MCP 服务
+│   ├── detector/        # 注册表/进程/磁盘探测、多版本路由、Doctor 体检与能力矩阵
+│   ├── agent/           # 多厂商流式 AI Agent 引擎（OpenAI / Anthropic / Gemini / Ollama）
 │   ├── server/          # HTTP + SSE 控制面服务与持久化配置存储
-│   ├── desktop/         # Electron 原生桌面壳主进程、Preload 与窗口启动器
-│   └── ui/              # 现代工业暗色 5 大分区前端界面与全局 AI 副驾抽屉
-├── tests/               # 6 个测试套件（50 项用例：detector / bridge / gateway / agent / server / e2e）
-├── scripts/             # 图标生成、便携打包与快捷启动脚本
-├── docs/                # 项目任务书（TASK_SPEC.md）与上游能力提炼（UPSTREAM_CAPABILITIES.md）
-├── upstream/            # 整合的 14 个开源上游项目参考源码
-├── external/            # 外部闭源工具挂载说明（不纳入 Git 跟踪）
-├── LICENSE              # MIT License
-└── THIRD-PARTY-NOTICES.md
+│   ├── desktop/         # Electron 桌面主进程、Preload 与启动器
+│   ├── ui/              # 桌面/Web 前端界面（5 大分区 + 右侧 AI 副驾抽屉）
+│   └── shared/          # 开发态/打包态路径解析与共享契约
+├── docs/
+│   ├── V16_OPENNESS.md              # V16 专用工具清单、会话语义与操作指南
+│   ├── V16_TEST_RESULT.md           # V16 VMware 实机联调与回归证据
+│   ├── V16_LAD_DSL_SPEC.md          # LAD 梯形图 JSON DSL 规范
+│   ├── V16_CLASSIC_HMI_DSL_SPEC.md  # 经典 WinCC Advanced/Comfort HMI JSON DSL 规范
+│   ├── UPSTREAM_CAPABILITIES.md     # 14 个上游开源仓库能力提炼
+│   └── fixtures/                    # V16 原生导出的 LAD 与经典 HMI 黄金 XML 样本
+├── examples/            # V16 样例 spec 与 V16PanelTemplate.zip 样板工程包
+├── scripts/             # V16 端到端验证脚本、图标生成与便携打包脚本
+├── tests/               # 12 个测试套件（11 组离线单测 111 项 + 1 组 Electron/打包 E2E 测试）
+├── upstream/            # 整合参考的 14 个开源上游项目（详见 THIRD-PARTY-NOTICES.md）
+└── LICENSE              # MIT License
 ```
-
-## 系统要求
-
-## 九、测试覆盖与质量验证
-
-执行 `npm test`（`node --test tests/*.test.js`）共运行 **6 个测试文件、50 项测试用例（50/50 全部通过）**：
-
-- [tests/detector.test.js](tests/detector.test.js)：V16–V21 注册表/进程/磁盘兜底探测、无 `net48` 兼容、多版本路由与 Doctor 体检；
-- [tests/bridge.test.js](tests/bridge.test.js)：24 项 Bridge 动作（含 5 项删除动作）DryRun、纯 C# `OpennessAssemblyResolver` 防重入校验、内存 `content` 补 BOM 落盘、离线块解析；
-- [tests/gateway.test.js](tests/gateway.test.js)：三级安全闸门、V16 跨版本拦截 `VERSION_MISMATCH`、`bridge_delete_*` 审批闭环、单项目写锁、Worker 超时重启、PROFINET 校验、Auto-Save 与打包态路径解析；
-- [tests/agent.test.js](tests/agent.test.js)：OpenAI / Anthropic / Gemini SSE 流式函数调用、Profile 脱敏、8 步 Agentic Loop 与审批续跑；
-- [tests/server.test.js](tests/server.test.js)：全部 REST API 端点与 SSE 实时日志流契约；
-- [tests/e2e.test.js](tests/e2e.test.js)：Electron 壳、Agent、Bridge、Gateway 与 EXE 打包产物全链路端到端集成测试。
 
 ---
 
-## 十、开源协议
+## 八、测试验证
 
-本项目主体代码基于 **MIT License** 开源，详见 [LICENSE](LICENSE)；所参考与整合的第三方开源项目版权归原作者所有，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+### 离线单元测试（无需 Electron 打包产物，当前 `main` 实测 `111/111` 通过）
+
+```powershell
+node --test tests/agent.test.js tests/bridge.test.js tests/classicHmiBuilder.test.js tests/compileDiagnosticsParser.test.js tests/detector.test.js tests/gateway.test.js tests/ladBuilder.test.js tests/server.test.js tests/v16ProjectActions.test.js tests/v16Scaffold.test.js tests/v16ScaffoldIntegration.test.js
+```
+
+涵盖模块：
+- `tests/ladBuilder.test.js`（11 项）：LAD 三层指令编译、非法拓扑拦截及 18 网络 V16 黄金样本逐网络比对；
+- `tests/classicHmiBuilder.test.js`（9 项）：经典 HMI 变量表与 4 类控件/事件/动画编译及 V16 黄金样本深度比对；
+- `tests/compileDiagnosticsParser.test.js`（12 项）：嵌套 Openness 消息树、文本日志、错误归类、`repairHint` 及循环引用边界；
+- `tests/v16ProjectActions.test.js`（11 项）：V16 工具版本隔离、`read-only` 阻断、常驻会话预热失败回收、关闭超时与迟到行防护；
+- `tests/v16Scaffold.test.js` & `tests/v16ScaffoldIntegration.test.js`（26 项）：V16 脚手架 spec 校验、DryRun 与工具目录/能力矩阵集成；
+- `tests/detector.test.js`、`tests/bridge.test.js`、`tests/gateway.test.js`、`tests/agent.test.js`、`tests/server.test.js`（42 项）：多版本探测、24 项通用 Bridge 动作、安全闸门、流式 Agent 与 HTTP/SSE 契约。
+
+### 完整套件（含 Electron 桌面壳与 EXE 打包产物校验）
+
+在完成 `npm install` 并执行 `npm run build:exe` 后运行：
+
+```powershell
+npm test
+```
+
+---
+
+## 九、参考上游与开源协议
+
+- 仓库在 `upstream/` 目录整合参考了 14 个开源项目（`TIA_Portal_Openness_MCP`、`tia-portal-mcp`、`tiaportal-mcp`、`tiaopen-mcp`、`SimaticML`、`OpennessProfinetEditor`、`tia-linter`、`tia_auto_save`、`tia-portal-openness-code-snippets`、`totally-integrated-claude`、`tia-openness`、`tia-openness-api-client`、`tia-portal-openness-ai`、`tia-portal-openness-unified-library`），能力提炼见 [docs/UPSTREAM_CAPABILITIES.md](docs/UPSTREAM_CAPABILITIES.md)，第三方版权声明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+- 本项目主体代码基于 **MIT License** 开源，详见 [LICENSE](LICENSE)。
