@@ -12,24 +12,30 @@ const tagType = enumOf('Bool', 'Byte', 'Word', 'DWord', 'LWord', 'SInt', 'USInt'
   'DInt', 'UDInt', 'LInt', 'ULInt', 'Real', 'LReal', 'String', 'WString', 'Char', 'WChar',
   'Date', 'Time', 'DateTime', 'Time_Of_Day');
 const rgb = { ...array(integer(0, 255), 3), maxItems: 3 };
+const boolean = { type: 'boolean' };
 const event = enumOf('Press', 'Release', 'Click');
-const state = { oneOf: [{ type: 'boolean' }, integer(-2147483648)] };
+const int32 = integer(-2147483648);
+const state = { oneOf: [boolean, int32] };
+const appearanceRange = object({ lower: state, upper: state, color: rgb, foreColor: rgb },
+  ['lower', 'upper', 'color']);
 const animation = {
   oneOf: [
     object({ type: { const: 'backgroundColor' }, tag: name, value: state, color: rgb }),
-    object({ type: { const: 'visibility' }, tag: name, value: state, visible: { type: 'boolean' } })
+    object({ type: { const: 'visibility' }, tag: name, value: state, endValue: state, visible: boolean },
+      ['type', 'tag', 'value', 'visible']),
+    object({ type: { const: 'appearance' }, tag: name, ranges: array(appearanceRange, 1) })
   ]
 };
 const geometry = { name, left: integer(0), top: integer(0), width: integer(1), height: integer(1) };
 const styledGeometry = {
   ...geometry, backgroundColor: rgb, borderColor: rgb, foreColor: rgb,
-  borderWidth: integer(0, 10), fontSize: integer(8, 72), enabled: { type: 'boolean' },
-  tabIndex: integer(0, 65535)
+  borderWidth: integer(0, 10), fontSize: integer(8, 72), enabled: boolean,
+  tabIndex: integer(-1, 65535), styleItem: nonBlank, animations: array(animation)
 };
 const targetTag = object({ name, dataType: tagType });
 const tag = {
   ...object({
-    name, dataType: tagType, plcTag: nonBlank, connectionName: name, acquisitionCycle: nonBlank,
+    name, dataType: tagType, hmiDataType: tagType, plcTag: nonBlank, connectionName: name, acquisitionCycle: nonBlank,
     length: integer(1, 65535)
   }, ['name', 'dataType']),
   dependentRequired: { connectionName: ['plcTag'], acquisitionCycle: ['plcTag'] }
@@ -51,10 +57,11 @@ export const CLASSIC_HMI_SCHEMA = {
     control: { oneOf: [
       object({
         type: { const: 'ioField' }, ...styledGeometry,
-        mode: enumOf('output', 'input_output'), tag: name, format: nonBlank
+        mode: enumOf('output', 'input_output'), tag: name, format: nonBlank,
+        dataFormat: nonBlank, formatPattern: nonBlank, fieldLength: integer(1, 65535)
       }, ['type', ...Object.keys(geometry), 'mode', 'tag']),
       object({
-        type: { const: 'button' }, ...styledGeometry, text, actions: array(ref('action'))
+        type: { const: 'button' }, ...styledGeometry, text, textOn: text, actions: array(ref('action'))
       }, ['type', ...Object.keys(geometry), 'text']),
       object({ type: { const: 'textField' }, ...styledGeometry, text },
         ['type', ...Object.keys(geometry), 'text']),
@@ -65,7 +72,8 @@ export const CLASSIC_HMI_SCHEMA = {
       object({ type: { const: 'SetBit' }, event, tag: name }),
       object({ type: { const: 'ResetBit' }, event, tag: name }),
       object({ type: { const: 'InvertBit' }, event, tag: name }),
-      object({ type: { const: 'ActivateScreen' }, event, screen: name })
+      object({ type: { const: 'ActivateScreen' }, event, screen: name, objectNumber: int32 },
+        ['type', 'event', 'screen'])
     ] }
   }
 };
@@ -167,24 +175,42 @@ export function validateClassicHmiSpec(spec) {
       return target;
     };
 
+    function checkAnimation(animationSpec, path) {
+      const target = findTag(animationSpec.tag, path + '.tag');
+      if (!target) return;
+      function checkState(value, field) {
+        if (target.dataType === 'Bool' && typeof value !== 'boolean') {
+          fail(field, 'Boolean tag requires true or false');
+        } else if (target.dataType !== 'Bool' && (!discrete.test(target.dataType) || typeof value !== 'number')) {
+          fail(field, 'Integer tag requires an integer state');
+        }
+      }
+      if (animationSpec.type === 'appearance') {
+        animationSpec.ranges.forEach(({ lower, upper }, index) => {
+          const rangePath = path + '.ranges[' + index + ']';
+          checkState(lower, rangePath + '.lower');
+          checkState(upper, rangePath + '.upper');
+          if (Number(lower) > Number(upper)) fail(rangePath, 'Range lower bound exceeds upper bound');
+        });
+      } else {
+        checkState(animationSpec.value, path + '.value');
+        if (animationSpec.endValue !== undefined) {
+          checkState(animationSpec.endValue, path + '.endValue');
+          if (Number(animationSpec.value) > Number(animationSpec.endValue)) {
+            fail(path + '.endValue', 'Range lower bound exceeds upper bound');
+          }
+        }
+      }
+    }
+
     spec.controls.forEach((control, i) => {
       const path = '$.controls[' + i + ']';
       if (control.left + control.width > spec.width || control.top + control.height > spec.height) {
         fail(path, 'Control is outside the screen');
       }
       if (control.type === 'ioField') findTag(control.tag, path + '.tag');
-      if (control.type === 'statusIndicator') {
-        const animationSpec = control.animation;
-        const target = findTag(animationSpec.tag, path + '.animation.tag');
-        if (target) {
-          if (target.dataType === 'Bool' && typeof animationSpec.value !== 'boolean') {
-            fail(path + '.animation.value', 'Boolean tag requires true or false');
-          } else if (target.dataType !== 'Bool' &&
-            (!discrete.test(target.dataType) || typeof animationSpec.value !== 'number')) {
-            fail(path + '.animation.value', 'Integer tag requires an integer state');
-          }
-        }
-      }
+      if (control.animation) checkAnimation(control.animation, path + '.animation');
+      control.animations?.forEach((item, j) => checkAnimation(item, path + '.animations[' + j + ']'));
       control.actions?.forEach((action, j) => {
         const actionPath = path + '.actions[' + j + ']';
         if (action.type === 'ActivateScreen') {
