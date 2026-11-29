@@ -1,3 +1,5 @@
+import { LAD_IEC_INSTANCE_PATTERN, LAD_INSTRUCTION_REGISTRY } from './ladInstructionRegistry.js';
+
 const identifierPattern = '^[\\p{L}_][\\p{L}\\p{M}\\p{N}_]{0,124}$';
 const identifier = { type: 'string', pattern: identifierPattern };
 const dataTypeNamePattern = '[\\p{L}_][\\p{L}\\p{M}\\p{N}_.]*(?:\\[\\d+\\])?';
@@ -18,71 +20,10 @@ export const LAD_INTERFACE_SECTIONS = Object.freeze({
   FB: Object.freeze(['Input', 'Output', 'InOut', 'Static', 'Temp', 'Constant'])
 });
 
-const writable = ref('writable');
 const operand = ref('operand');
-const instance = ref('instance');
-const counterType = enumOf('SInt', 'USInt', 'Int', 'UInt', 'DInt', 'UDInt');
-const comparisonType = enumOf(
-  'Bool', 'Byte', 'Word', 'DWord', 'LWord', 'Char', 'WChar', 'String', 'WString',
-  'SInt', 'USInt', 'Int', 'UInt', 'DInt', 'UDInt', 'LInt', 'ULInt', 'Real', 'LReal',
-  'Time', 'LTime', 'Date', 'Time_Of_Day'
-);
-const arithmeticType = enumOf(
-  'SInt', 'USInt', 'Int', 'UInt', 'DInt', 'UDInt', 'LInt', 'ULInt', 'Real', 'LReal'
-);
-const equation = { type: 'string', minLength: 1 };
-
-const instructions = {
-  Contact: object({ op: enumOf('Contact'), operand, negated: boolean }, ['op', 'operand']),
-  Negated: object({ op: enumOf('Negated'), operand }),
-  ...Object.fromEntries(['Coil', 'SCoil', 'RCoil'].map((op) => [
-    op, object({ op: enumOf(op), operand: writable })
-  ])),
-  ...Object.fromEntries(['PBox', 'NBox'].map((op) => [
-    op, object({ op: enumOf(op), operand, bit: writable })
-  ])),
-  O: object({ op: enumOf('O'), branches: array(ref('series'), 2) }),
-  ...Object.fromEntries(['TON', 'TOF', 'TP'].map((op) => [
-    op, object({
-      op: enumOf(op), instance, timeType: enumOf('Time', 'LTime'),
-      PT: operand, Q: writable, ET: writable
-    }, ['op', 'instance', 'PT'])
-  ])),
-  CTU: object({
-    op: enumOf('CTU'), instance, valueType: counterType, R: operand, PV: operand,
-    Q: writable, CV: writable
-  }, ['op', 'instance', 'R', 'PV']),
-  CTD: object({
-    op: enumOf('CTD'), instance, valueType: counterType, LD: operand, PV: operand,
-    Q: writable, CV: writable
-  }, ['op', 'instance', 'LD', 'PV']),
-  CTUD: object({
-    op: enumOf('CTUD'), instance, valueType: counterType, CD: operand,
-    R: operand, LD: operand, PV: operand, QU: writable, QD: writable, CV: writable
-  }, ['op', 'instance', 'CD', 'R', 'LD', 'PV']),
-  ...Object.fromEntries(['Eq', 'Ne', 'Gt', 'Ge', 'Lt', 'Le'].map((op) => [
-    op, object({ op: enumOf(op), dataType: comparisonType, in1: operand, in2: operand })
-  ])),
-  Move: object({ op: enumOf('Move'), in: operand, outputs: array(writable, 1) }),
-  Convert: object({
-    op: enumOf('Convert'), srcType: dataType, destType: dataType, in: operand, out: writable
-  }),
-  ...Object.fromEntries(['Add', 'Sub', 'Mul', 'Div', 'Calc'].map((op) => [
-    op, object({
-      op: enumOf(op), dataType: arithmeticType,
-      inputs: ['Add', 'Mul', 'Calc'].includes(op)
-        ? array(operand, op === 'Calc' ? 1 : 2)
-        : { ...array(operand, 2), maxItems: 2 },
-      out: writable, ...(op === 'Calc' ? { equation } : {})
-    })
-  ])),
-  FC: object({
-    op: enumOf('FC'), name: identifier, parameters: array(ref('parameter')), eno: writable
-  }, ['op', 'name', 'parameters']),
-  FB: object({
-    op: enumOf('FB'), name: identifier, instance, parameters: array(ref('parameter')), eno: writable
-  }, ['op', 'name', 'instance', 'parameters'])
-};
+const writable = ref('writable');
+const instructions = Object.fromEntries(Object.entries(LAD_INSTRUCTION_REGISTRY)
+  .map(([op, instruction]) => [op, instruction.schema]));
 
 const member = object({
   name: identifier, dataType: { type: 'string', pattern: '^(?:"[^"<>]+"|' + dataTypeNamePattern + ')$' },
@@ -159,13 +100,6 @@ export const LAD_BLOCK_SCHEMA = {
 
 const xmlTextPattern = /^[\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]*$/u;
 const canonical = (name) => name.toUpperCase();
-const coils = new Set(['Coil', 'SCoil', 'RCoil']);
-const predicates = new Set(['Contact', 'Negated', 'PBox', 'NBox', 'Eq', 'Ne', 'Gt', 'Ge', 'Lt', 'Le']);
-const timerOps = new Set(['TON', 'TOF', 'TP']);
-const counterOps = new Set(['CTU', 'CTD', 'CTUD']);
-const genericCounter = { SINT: 'SCOUNTER', USINT: 'USCOUNTER', INT: 'COUNTER',
-  UINT: 'UCOUNTER', DINT: 'DCOUNTER', UDINT: 'UDCOUNTER' };
-const iecInstance = /^(?:(?:TON|TOF|TP|TONR)_L?TIME|IEC_(?:L?TIMER|[UDSL]*COUNTER)|CTU[D]?_(?:U?[SD]?INT)|CTD_(?:U?[SD]?INT))$/i;
 
 function typeMatches(value, type) {
   if (type === 'object') return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -247,7 +181,7 @@ export function validateLadBlockSpec(spec) {
       const name = canonical(memberSpec.name);
       if (members.has(name)) fail(path + '[' + index + '].name', 'Duplicate interface member ' + memberSpec.name);
       members.set(name, { ...memberSpec, section });
-      if (iecInstance.test(memberSpec.dataType) && section !== 'Static') {
+      if (LAD_IEC_INSTANCE_PATTERN.test(memberSpec.dataType) && section !== 'Static') {
         fail(path + '[' + index + '].dataType', 'Local IEC instances require FB Static');
       }
       if (section === 'Return' && name !== 'RET_VAL') {
@@ -286,11 +220,7 @@ export function validateLadBlockSpec(spec) {
       return;
     }
     const type = canonical(node.op === 'FB' ? memberSpec.dataType.replace(/^"|"$/g, '') : memberSpec.dataType);
-    const timeType = canonical(node.timeType ?? 'Time');
-    const valueType = canonical(node.valueType ?? 'Int');
-    let expected = [canonical(node.name ?? node.op)];
-    if (timerOps.has(node.op)) expected = [node.op + '_' + timeType, 'IEC_' + (timeType === 'LTIME' ? 'LTIMER' : 'TIMER')];
-    if (counterOps.has(node.op)) expected = [node.op + '_' + valueType, 'IEC_' + genericCounter[valueType]];
+    const expected = LAD_INSTRUCTION_REGISTRY[node.op].instanceTypes(node);
     if (!expected.includes(type)) fail(path, 'Instance type must be ' + expected.join(' or '));
   }
 
@@ -299,7 +229,8 @@ export function validateLadBlockSpec(spec) {
     nodes.forEach((node, index) => {
       const at = path + '[' + index + ']';
       if (flow === 'terminal') fail(at, 'A terminal instruction cannot feed another instruction');
-      if (node.op === 'O') {
+      const instruction = LAD_INSTRUCTION_REGISTRY[node.op];
+      if (instruction.kind === 'parallel') {
         const branches = node.branches.map((branch, branchIndex) =>
           checkSeries(branch, at + '.branches[' + branchIndex + ']'));
         flow = branches[0];
@@ -309,20 +240,12 @@ export function validateLadBlockSpec(spec) {
         return;
       }
       if (node.instance) checkInstance(node, at + '.instance');
-      if ('operand' in node) checkOperand(node.operand, at + '.operand', coils.has(node.op), 'Bool');
-      if ('bit' in node) checkOperand(node.bit, at + '.bit', true, 'Bool');
-      for (const pin of ['PT', 'ET', 'R', 'LD', 'CD', 'PV', 'Q', 'QU', 'QD', 'CV']) {
-        const type = ['PT', 'ET'].includes(pin) ? node.timeType ?? 'Time'
-          : ['PV', 'CV'].includes(pin) ? node.valueType ?? 'Int' : 'Bool';
-        checkOperand(node[pin], at + '.' + pin, ['ET', 'Q', 'QU', 'QD', 'CV'].includes(pin), type);
+      for (const { field, type, direction, indexed } of instruction.pins) {
+        const expected = typeof type === 'function' ? type(node) : type;
+        const write = direction === 'output';
+        if (indexed) node[field].forEach((binding, i) => checkOperand(binding, at + '.' + field + '[' + i + ']', write, expected));
+        else checkOperand(node[field], at + '.' + field, write, expected);
       }
-      for (const pin of ['in', 'in1', 'in2', 'out', 'eno']) {
-        const expected = { in: node.srcType, in1: node.dataType, in2: node.dataType,
-          out: node.destType ?? node.dataType, eno: 'Bool' };
-        checkOperand(node[pin], at + '.' + pin, ['out', 'eno'].includes(pin), expected[pin]);
-      }
-      node.inputs?.forEach((binding, i) => checkOperand(binding, at + '.inputs[' + i + ']', false, node.dataType));
-      node.outputs?.forEach((binding, i) => checkOperand(binding, at + '.outputs[' + i + ']', true));
       const parameters = new Set();
       let hasReturn = false;
       node.parameters?.forEach((parameter, i) => {
@@ -341,7 +264,7 @@ export function validateLadBlockSpec(spec) {
         }
         checkOperand(parameter.value, parameterPath + '.value', parameter.section !== 'Input', parameter.dataType);
       });
-      if (node.op === 'Calc') {
+      if (instruction.equation) {
         for (const pin of node.equation.matchAll(/\bIN(\d+)\b/gi)) {
           if (Number(pin[1]) < 1 || Number(pin[1]) > node.inputs.length) {
             fail(at + '.equation', 'Undeclared Calculate input ' + pin[0]);
@@ -349,7 +272,7 @@ export function validateLadBlockSpec(spec) {
         }
         if (!node.equation.trim()) fail(at + '.equation', 'Calculate expression is empty');
       }
-      flow = coils.has(node.op) ? 'terminal' : predicates.has(node.op) ? 'predicate' : 'box';
+      flow = instruction.flow;
     });
     return flow;
   }
