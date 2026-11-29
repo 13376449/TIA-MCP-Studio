@@ -9,20 +9,6 @@ function New-V16OpenLink {
   return '<{0} TargetID="@OpenLink"><Name>{1}</Name></{0}>' -f $Element, [Security.SecurityElement]::Escape($Name)
 }
 
-function Get-V16CompileResult {
-  param($Software, [string]$Name)
-  $compiler = Invoke-GenericGetService $Software ([Siemens.Engineering.Compiler.ICompilable])
-  if (-not $compiler) { throw "ICompilable is unavailable for $Name." }
-  $result = $compiler.Compile()
-  return @{
-    name = $Name
-    state = [string]$result.State
-    errors = $result.ErrorCount
-    warnings = $result.WarningCount
-    messages = @(foreach ($msg in $result.Messages) { Flatten-CompileMsg -Msg $msg -OwnerName $Name })
-  }
-}
-
 function Import-V16HmiTags {
   param($Hmi, $Spec, [string]$File)
   $id = 0

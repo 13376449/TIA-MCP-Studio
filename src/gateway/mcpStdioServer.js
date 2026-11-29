@@ -13,7 +13,7 @@ import { preflightScl } from './preflightScl.js';
 import { GATEWAY_EVENTS, WORKER_STATES } from '../shared/contracts.js';
 import * as detector from '../detector/index.js';
 import { createUniversalBridge } from '../bridge/index.js';
-import { V16_SCAFFOLD_SCHEMA, V16_SCAFFOLD_TOOL } from '../bridge/v16ScaffoldSpec.js';
+import { V16_TOOL_SCHEMAS } from '../bridge/v16Tools.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -82,7 +82,7 @@ async function main() {
     crlfDelay: Infinity,
   });
 
-  rl.on('line', async (line) => {
+  async function handleLine(line) {
     const trimmed = line.trim();
     if (!trimmed) return;
 
@@ -131,7 +131,7 @@ async function main() {
             .map((item) => ({
               name: item.name,
               description: item.description,
-              inputSchema: item.name === V16_SCAFFOLD_TOOL ? V16_SCAFFOLD_SCHEMA : {
+              inputSchema: V16_TOOL_SCHEMAS.get(item.name) ?? {
                 type: 'object',
                 properties: Object.fromEntries(
                   (item.parameters || []).map((p) => [p, { type: 'string', description: p }]),
@@ -235,13 +235,26 @@ async function main() {
     } catch (err) {
       writeRpcError(id, -32603, err.message || '网关内部错误');
     }
+  }
+
+  const pending = new Set();
+  rl.on('line', (line) => {
+    const request = handleLine(line);
+    pending.add(request);
+    request.finally(() => pending.delete(request));
   });
 
+  let shuttingDown = false;
   const shutdown = async () => {
-    await controller.stopWorker();
-    process.exit(0);
+    if (shuttingDown) return;
+    shuttingDown = true;
+    rl.close();
+    await Promise.allSettled(pending);
+    const results = await Promise.allSettled([bridge.closeSession(), controller.stopWorker()]);
+    process.exit(results.some((result) => result.status === 'rejected') ? 1 : 0);
   };
 
+  rl.on('close', shutdown);
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

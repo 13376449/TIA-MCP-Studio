@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +7,9 @@ import { promisify } from 'node:util';
 import { resolveStudioPaths } from '../shared/runtimePaths.js';
 import { analyzeBlockSource } from './blockAnalyzer.js';
 import { validateV16Scaffold } from './v16ScaffoldSpec.js';
+import { V16_ONLY_ACTIONS } from './v16Tools.js';
+import { createV16SessionManager } from './v16SessionManager.js';
+import { preflightScl } from '../gateway/preflightScl.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -43,8 +47,14 @@ const CONTENT_IMPORT_ACTIONS = new Set([
   'import_scl',
   'import_block_xml',
   'import_tags',
-  'import_udt'
+  'import_udt',
+  'build_and_import_scl',
+  'import_hmi_tags',
+  'import_hmi_screen',
 ]);
+const SCL_BUILD = 'build_and_import_scl';
+const HMI_IMPORTS = new Set(['import_hmi_tags', 'import_hmi_screen']);
+const SINGLE_SHOT_ACTIONS = new Set(['probe', 'list_projects', 'scaffold_project']);
 
 /**
  * 将内存中的 SCL/XML 源码补齐 UTF-8 BOM 后落盘到临时目录供 Openness 导入
@@ -60,8 +70,8 @@ function materializeImportContent(action, rawContent, params = {}) {
   const baseName = String(params.blockName || params.targetName || action || 'import')
     .replace(/[^A-Za-z0-9_\u4e00-\u9fa5-]/g, '_')
     .slice(0, 48) || 'import';
-  const ext = action === 'import_scl' ? 'scl' : 'xml';
-  const fileName = `${baseName}_${Date.now()}.${ext}`;
+  const ext = action === 'import_scl' || action === SCL_BUILD ? 'scl' : 'xml';
+  const fileName = `${baseName}_${randomUUID()}.${ext}`;
   const filePath = path.join(importDir, fileName);
 
   const text = String(rawContent);
@@ -87,9 +97,12 @@ export function createUniversalBridge(options = {}) {
   });
   const runnerPath = options.runnerPath || paths.bridgeRunnerPs1;
   const execFileFn = options.execFileFn || execFileAsync;
+  const session = options.sessionManager || createV16SessionManager({
+    workerPath: path.join(path.dirname(runnerPath), 'v16-session-worker.ps1'),
+  });
 
   async function runAction(action, params = {}) {
-    if (action !== 'scaffold_project' && !BRIDGE_ACTIONS.includes(action)) {
+    if (!V16_ONLY_ACTIONS.has(action) && !BRIDGE_ACTIONS.includes(action)) {
       return {
         ok: false,
         action,
@@ -97,8 +110,29 @@ export function createUniversalBridge(options = {}) {
       };
     }
 
-    const version = String(params.version || (action === 'scaffold_project' ? '16' : '21')).replace(/^v/i, '');
-    const dryRun = Boolean(params.dryRun);
+    const version = String(params.version || (V16_ONLY_ACTIONS.has(action) ? '16' : '21')).replace(/^v/i, '');
+    const failure = (error) => ({ ok: false, action, version, error });
+    if (V16_ONLY_ACTIONS.has(action) && (version !== '16' ||
+      (/\.ap\d+$/i.test(params.projectPath ?? '') && !/\.ap16$/i.test(params.projectPath)))) {
+      return failure(`${action} requires TIA Portal V16.`);
+    }
+    if (action === 'session_status') return { ok: true, action, version, ...session.status() };
+    if (action === 'session_close') return { ok: true, action, version, ...(await session.close()) };
+
+    let preflight;
+    if (action === SCL_BUILD) {
+      try {
+        const filePath = params.sourcePath ? path.resolve(params.sourcePath) : undefined;
+        const content = filePath ? fs.readFileSync(filePath) : (params.content ?? params.sclContent);
+        preflight = preflightScl({ content, filePath, hasBom: filePath ? undefined : true });
+      } catch (error) {
+        return { ...failure(error.message), stage: 'preflight' };
+      }
+      if (!preflight.ok || params.dryRun === true) {
+        return { ok: preflight.ok, action, version, dryRun: params.dryRun === true, stage: 'preflight', preflight };
+      }
+    }
+    const dryRun = action === SCL_BUILD ? params.dryRun === true : Boolean(params.dryRun);
     let scaffold;
     if (action === 'scaffold_project') {
       try {
@@ -112,7 +146,7 @@ export function createUniversalBridge(options = {}) {
       }
     }
 
-    if (process.platform !== 'win32' && !options.execFileFn) {
+    if (process.platform !== 'win32' && !options.execFileFn && !options.sessionManager) {
       return {
         ok: false,
         action,
@@ -171,8 +205,14 @@ export function createUniversalBridge(options = {}) {
       ['ipAddress', '-IpAddress'],
       ['subnetMask', '-SubnetMask'],
       ['deviceName', '-DeviceName'],
-      ['plcName', '-PlcName']
+      ['plcName', '-PlcName'],
+      ['hmiName', '-HmiName']
     ];
+    const workerArgs = {};
+    const addArgument = (flag, value) => {
+      workerArgs[flag.slice(1)] = value;
+      args.push(flag, value);
+    };
 
     for (const [key, flag] of optionalFlags) {
       if (
@@ -180,27 +220,32 @@ export function createUniversalBridge(options = {}) {
         effectiveParams[key] !== null &&
         String(effectiveParams[key]) !== ''
       ) {
-        args.push(flag, String(effectiveParams[key]));
+        addArgument(flag, String(effectiveParams[key]));
       }
     }
 
     if (effectiveParams.includeBlocks !== undefined) {
-      args.push('-IncludeBlocks', effectiveParams.includeBlocks ? 'true' : 'false');
+      addArgument('-IncludeBlocks', effectiveParams.includeBlocks ? 'true' : 'false');
     }
     if (effectiveParams.includeTags !== undefined) {
-      args.push('-IncludeTags', effectiveParams.includeTags ? 'true' : 'false');
+      addArgument('-IncludeTags', effectiveParams.includeTags ? 'true' : 'false');
     }
     if (effectiveParams.includeDetails !== undefined) {
-      args.push('-IncludeDetails', effectiveParams.includeDetails ? 'true' : 'false');
+      addArgument('-IncludeDetails', effectiveParams.includeDetails ? 'true' : 'false');
     }
     if (effectiveParams.autoCompile !== undefined) {
-      args.push('-AutoCompile', effectiveParams.autoCompile ? 'true' : 'false');
+      addArgument('-AutoCompile', effectiveParams.autoCompile ? 'true' : 'false');
+    }
+    if (effectiveParams.save !== undefined || HMI_IMPORTS.has(action)) {
+      addArgument('-Save', (effectiveParams.save ?? true) === true ? 'true' : 'false');
     }
 
     if (dryRun) {
       args.push('-DryRun');
     }
-    if (params.headless === true) args.push('-Headless');
+    if (params.headless === true || (V16_ONLY_ACTIONS.has(action) && params.projectPath)) {
+      args.push('-Headless');
+    }
 
     let requestDir;
     try {
@@ -210,13 +255,22 @@ export function createUniversalBridge(options = {}) {
         fs.writeFileSync(specPath, JSON.stringify(scaffold.spec), 'utf8');
         args.push('-SpecPath', specPath);
       }
-      const { stdout } = await execFileFn('powershell.exe', args, {
-        timeout: effectiveParams.timeoutMs || (scaffold ? 300000 : version === '16' ? 120000 : 25000),
-        windowsHide: true,
-        maxBuffer: 8 * 1024 * 1024
-      });
-      const trimmed = (stdout || '').trim();
-      if (!trimmed) {
+      const timeout = effectiveParams.timeoutMs || (scaffold ? 300000 : version === '16' ? 120000 : 25000);
+      let parsed;
+      const useSession = version === '16' && !dryRun && !params.oneShot && !SINGLE_SHOT_ACTIONS.has(action);
+      if (action === 'session_start' || useSession) {
+        parsed = await session.run(action, workerArgs, timeout);
+      }
+      if (!parsed) {
+        const { stdout } = await execFileFn('powershell.exe', args, {
+          timeout,
+          windowsHide: true,
+          maxBuffer: 8 * 1024 * 1024
+        });
+        const trimmed = (stdout || '').trim();
+        if (trimmed) parsed = JSON.parse(trimmed);
+      }
+      if (!parsed) {
         return {
           ok: false,
           action,
@@ -225,8 +279,8 @@ export function createUniversalBridge(options = {}) {
           error: 'Openness Bridge 未返回输出。'
         };
       }
-      const parsed = JSON.parse(trimmed);
-      if (generatedSourcePath && !parsed.generatedSourcePath) {
+      if (preflight) parsed.preflight = preflight;
+      if (generatedSourcePath && !V16_ONLY_ACTIONS.has(action) && !parsed.generatedSourcePath) {
         parsed.generatedSourcePath = generatedSourcePath;
       }
       if (
@@ -251,16 +305,19 @@ export function createUniversalBridge(options = {}) {
         ok: false,
         action,
         version,
-        ...(generatedSourcePath ? { generatedSourcePath } : {}),
+        ...(generatedSourcePath && !V16_ONLY_ACTIONS.has(action) ? { generatedSourcePath } : {}),
         error: error?.message || String(error)
       };
     } finally {
       if (requestDir) fs.rmSync(requestDir, { recursive: true, force: true });
+      if (generatedSourcePath && V16_ONLY_ACTIONS.has(action)) fs.rmSync(generatedSourcePath, { force: true });
     }
   }
 
   return {
     supportedActions: [...BRIDGE_ACTIONS],
+    getSessionStatus: session.status,
+    closeSession: session.close,
     runAction,
     probeOpenness(version = '21', opts = {}) {
       return runAction('probe', { ...opts, version });

@@ -24,7 +24,12 @@
     'delete_tag_table',
     'delete_tag',
     'delete_udt',
-    'scaffold_project'
+    'scaffold_project',
+    'session_start',
+    'build_and_import_scl',
+    'import_hmi_tags',
+    'import_hmi_screen',
+    'compile_hmi'
   )]
   [string]$Action = 'probe',
   [string]$Version = '21',
@@ -43,15 +48,18 @@
   [string]$AutoCompile = 'true',
   [switch]$DryRun,
   [switch]$Headless,
-  [string]$SpecPath = ''
+  [string]$SpecPath = '',
+  [string]$HmiName = '',
+  [string]$Save = 'false',
+  [hashtable]$Session
 )
 
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $ErrorActionPreference = 'Stop'
 
 function Write-JsonResult {
   param([hashtable]$Payload)
-  if ($Payload.ok -and $owned -and $useV16Session -and $project -and $Action -in @(
+  if ($Payload.ok -and -not $DryRun -and $owned -and $useV16Session -and $project -and $Action -in @(
     'import_scl','import_block_xml','import_tags','import_udt','set_profinet',
     'delete_device','delete_block','delete_tag_table','delete_tag','delete_udt'
   )) {
@@ -308,7 +316,7 @@ namespace TiaMcpStudio
 }
 
 try {
-  $target = Find-OpennessTarget -TargetVersion $Version
+  $target = if ($Session -and $Session.target) { $Session.target } else { Find-OpennessTarget -TargetVersion $Version }
 
   if ($DryRun) {
     $dryOpennessPath = if ($target) { $target.opennessDir } else { "PublicAPI\V$Version" }
@@ -331,7 +339,7 @@ try {
       }
       message = "Dry-Run 自检通过，已生成 V$Version Openness 动作 [$Action] 的执行计划。"
     }
-    exit 0
+    return
   }
 
   if (-not $target) {
@@ -341,20 +349,31 @@ try {
       version = $Version
       error = "未在注册表找到 TIA Portal V$Version 的 Openness PublicAPI 程序集。"
     }
-    exit 0
+    return
   }
 
-  Register-OpennessResolver -OpennessDir $target.opennessDir -PortalBinDir $target.portalBinDir
+  if ($Session -and $Session.assembly) {
+    $baseAsm = $Session.assembly
+    $loadedAssemblies = $Session.loadedAssemblies
+  } else {
+    Register-OpennessResolver -OpennessDir $target.opennessDir -PortalBinDir $target.portalBinDir
 
-  $loadedAssemblies = @()
-  $baseAsm = [System.Reflection.Assembly]::LoadFrom($target.baseDllPath)
-  $loadedAssemblies += $baseAsm.GetName().Name
-
-  foreach ($extraName in @('Siemens.Engineering.Step7.dll', 'Siemens.Engineering.Hmi.dll')) {
-    $extraDll = Join-Path $target.opennessDir $extraName
-    if (Test-Path $extraDll) {
-      $extraAsm = [System.Reflection.Assembly]::LoadFrom($extraDll)
-      $loadedAssemblies += $extraAsm.GetName().Name
+    $baseAsm = [System.Reflection.Assembly]::LoadFrom($target.baseDllPath)
+    $loadedAssemblies = @($baseAsm.GetName().Name)
+    foreach ($extraName in @('Siemens.Engineering.Step7.dll', 'Siemens.Engineering.Hmi.dll')) {
+      $extraDll = Join-Path $target.opennessDir $extraName
+      if (Test-Path $extraDll) {
+        $extraAsm = [System.Reflection.Assembly]::LoadFrom($extraDll)
+        $loadedAssemblies += $extraAsm.GetName().Name
+      }
+    }
+    if ($Session) {
+      if ($baseAsm.GetName().Version.ToString() -ne '16.0.0.0') {
+        throw 'The persistent worker requires Siemens.Engineering 16.0.0.0.'
+      }
+      $Session.target = $target
+      $Session.assembly = $baseAsm
+      $Session.loadedAssemblies = $loadedAssemblies
     }
   }
 
@@ -375,14 +394,14 @@ try {
       tiaPortalTypeAvailable = ($null -ne $tiaPortalType)
       runningProcessCount = $procCount
     }
-    exit 0
+    return
   }
 
   $useV16Session = $target.version -eq '16'
-  if ($Action -eq 'scaffold_project' -and -not $useV16Session) {
-    throw 'scaffold_project requires TIA Portal V16.'
+  if ($Action -in @('scaffold_project','session_start','build_and_import_scl','import_hmi_tags','import_hmi_screen','compile_hmi') -and -not $useV16Session) {
+    throw "$Action requires TIA Portal V16."
   }
-  $owned = $Headless -or ($useV16Session -and $Action -eq 'scaffold_project')
+  $owned = $Headless -or $Session -or ($useV16Session -and $Action -eq 'scaffold_project')
   $processes = @()
   if ($tiaPortalType -and (-not $owned -or $Action -eq 'list_projects')) {
     try {
@@ -421,7 +440,7 @@ try {
       version = $target.version
       projects = $items
     }
-    exit 0
+    return
   }
 
   $portal = $null
@@ -457,10 +476,13 @@ try {
       version = $target.version
       error = '当前未检测到运行中的 TIA Portal Openness 进程，请先启动博途并打开目标工程。'
     }
-    exit 0
+    return
   }
 
-  if ($owned) {
+  if ($Session -and $Session.portal) {
+    $portal = $Session.portal
+    $project = $Session.project
+  } elseif ($owned) {
     $modeType = $baseAsm.GetType('Siemens.Engineering.TiaPortalMode', $true)
     $mode = [Enum]::Parse($modeType, 'WithoutUserInterface')
     $portal = [Activator]::CreateInstance($tiaPortalType, @($mode))
@@ -469,8 +491,36 @@ try {
   }
   try {
 
+  if ($Session -and -not $Session.portal) {
+    $Session.portalId = $portal.GetCurrentProcess().Id
+    $Session.job = [V16PortalProcessJob]::new($Session.portalId)
+    $Session.portal = $portal
+  }
+
+  if ($Session -and $project -and $Action -eq 'create_project') {
+    throw 'Close the persistent V16 session before creating another project.'
+  }
   if ($owned -and $ProjectPath -and $Action -notin @('create_project', 'scaffold_project')) {
-    $project = $portal.Projects.Open([IO.FileInfo]$ProjectPath)
+    $requestedPath = [IO.Path]::GetFullPath($ProjectPath)
+    if ($project -and $project.Path.FullName -ne $requestedPath) {
+      throw "The persistent V16 session has another project open: $($project.Path.FullName)"
+    }
+    if (-not $project) {
+      $project = $portal.Projects.Open([IO.FileInfo]$requestedPath)
+      if ($Session) { $Session.project = $project }
+    }
+  }
+
+  if ($Action -eq 'session_start') {
+    Write-JsonResult @{
+      ok = $true
+      action = $Action
+      version = $target.version
+      assemblyVersion = $baseAsm.GetName().Version.ToString()
+      portalId = $portal.GetCurrentProcess().Id
+      projectPath = if ($project) { $project.Path.FullName } else { $null }
+    }
+    return
   }
 
   if ($Action -eq 'open_project') {
@@ -481,7 +531,7 @@ try {
         version = $target.version
         error = "工程路径不存在：$ProjectPath"
       }
-      exit 0
+      return
     }
     $opened = if ($project) { $project } else { $portal.Projects.Open([IO.FileInfo]$ProjectPath) }
     Write-JsonResult @{
@@ -491,13 +541,14 @@ try {
       projectName = [string]$opened.Name
       projectPath = [string]$opened.Path.FullName
     }
-    exit 0
+    return
   }
 
   if ($Action -eq 'create_project') {
     $dirInfo = New-Object System.IO.DirectoryInfo($(if ($OutputPath) { $OutputPath } else { Split-Path -Parent $ProjectPath }))
     $projName = if ($TargetName) { $TargetName } else { 'TiaStudioProject' }
     $created = $portal.Projects.Create($dirInfo, $projName)
+    if ($Session) { $Session.project = $created }
     if ($owned) { $created.Save() }
     Write-JsonResult @{
       ok = $true
@@ -506,7 +557,7 @@ try {
       projectName = [string]$created.Name
       projectPath = [string]$created.Path.FullName
     }
-    exit 0
+    return
   }
 
   if ($Action -ne 'scaffold_project' -and $portal.Projects.Count -eq 0) {
@@ -516,7 +567,7 @@ try {
       version = $target.version
       error = '已连接到 TIA Portal 实例，但当前未打开任何工程。'
     }
-    exit 0
+    return
   }
 
   if (-not $project -and $Action -ne 'scaffold_project') { $project = $portal.Projects[0] }
@@ -817,6 +868,31 @@ try {
     return $out
   }
 
+  function Get-CompileMessageTree {
+    param($Message)
+    return @{
+      state = [string]$Message.State
+      path = [string]$Message.Path
+      description = [string]$Message.Description
+      children = @(foreach ($child in $Message.Messages) { Get-CompileMessageTree $child })
+    }
+  }
+
+  function Get-V16CompileResult {
+    param($Software, [string]$Name)
+    $compiler = Invoke-GenericGetService $Software ([Siemens.Engineering.Compiler.ICompilable])
+    if (-not $compiler) { throw "ICompilable is unavailable for $Name." }
+    $compiled = $compiler.Compile()
+    return @{
+      name = $Name
+      state = [string]$compiled.State
+      errors = $compiled.ErrorCount
+      warnings = $compiled.WarningCount
+      messages = @(foreach ($msg in $compiled.Messages) { Flatten-CompileMsg -Msg $msg -OwnerName $Name })
+      messageTree = @(foreach ($msg in $compiled.Messages) { Get-CompileMessageTree $msg })
+    }
+  }
+
   function Select-PrimaryPlc {
     param($Targets, [string]$PreferredName)
     if ($Targets.plcs.Count -eq 0) { return $null }
@@ -830,8 +906,19 @@ try {
   if ($Action -eq 'scaffold_project') {
     . (Join-Path $PSScriptRoot 'v16-scaffold.ps1')
     Write-JsonResult (Invoke-V16Scaffold $portal $SpecPath)
-    exit 0
+    return
   }
+  if ($Action -in @('build_and_import_scl','import_hmi_tags','import_hmi_screen','compile_hmi')) {
+    . (Join-Path $PSScriptRoot 'v16-project-actions.ps1')
+    $saveRequested = $Save -eq 'true'
+    $result = if ($Action -eq 'build_and_import_scl') { Invoke-V16SclBuild } else { Invoke-V16HmiAction }
+    $result.action = $Action
+    $result.version = $target.version
+    $result.projectName = [string]$project.Name
+    Write-JsonResult $result
+    return
+  }
+
   switch ($Action) {
     'get_tree' {
       $targets = Find-AllSoftwareTargets -Proj $project
@@ -1760,7 +1847,7 @@ try {
     }
   }
   } finally {
-    if ($portal -is [System.IDisposable]) {
+    if ((-not $Session -or -not $Session.portal) -and $portal -is [System.IDisposable]) {
       try { $portal.Dispose() } catch {}
     }
   }
@@ -1771,5 +1858,5 @@ try {
     version = $Version
     error = $_.Exception.Message
   }
-  exit 0
+  return
 }
