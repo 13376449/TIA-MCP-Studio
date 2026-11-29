@@ -7,10 +7,32 @@ The block DSL is a JSON object accepted by `validateLadBlockSpec` in
 The builder throws a `TypeError` for invalid input and returns deterministic
 SimaticML for valid input.
 
+## Choose LAD or SCL
+
+Use LAD for the complete routine program, including start and stop logic,
+permissives, timers, counters, simple outputs, alarm latching and reset, and
+sub-block calls. Use `bridge_instantiate_lad_template` when a native template
+fits the task, `bridge_patch_lad_block` for a local change to an existing
+block, and `bridge_build_lad_block` for new LAD topology. Use
+`bridge_build_and_import_scl` to encapsulate complex state machines,
+arithmetic, array or recipe loops, and string or message handling as FB/FC
+blocks. LAD can call those blocks through their declared interface.
+
+Native templates use V16 exports for the existing connections. A round-trip
+patch can replace an `Access` operand, update the network title or comment,
+and append the standard interlock network. It ranks networks from 1 and
+preserves existing `Wires`. An appended network gets new XML object IDs and
+decimal UIds with its connector references updated together.
+[Tool guide](V16_MCP_TOOL_GUIDE.md) [Template manifest](fixtures/v16-lad/templates/manifest.json)
+
 ## V16 MCP tool
 
 `bridge_build_lad_block` accepts this object as `spec`. The default call
-validates it offline and returns `validation` and `xmlContent`. Pass
+validates it offline and returns `validation`, `xmlContent` and
+`xmlValidation`. Each network may use the standard `rung` array or
+`rungText`. The optional tool argument `callInterfaces` supplies formal
+parameters for `CallFC` and `CallFB`. The tool expands text and checks the
+generated XML against the supported V16 XSD and topology rules. Pass
 `dryRun: false` to import into the V16 project. Specify `projectPath`
 or open the project with `bridge_session_start`. Use `plcName` to select
 a PLC when the project contains more than one.

@@ -253,10 +253,12 @@ export function classifyToolRisk(toolName, args = {}) {
   const lower = rawLower.startsWith('bridge_') ? rawLower.slice('bridge_'.length) : rawLower;
   const compact = lower.replace(/[_-]/g, '');
   const rawCompact = rawLower.replace(/[_-]/g, '');
-  if (['bridge_scaffold_project', 'bridge_build_lad_block', 'bridge_build_classic_hmi'].includes(rawLower)) {
+  if (['bridge_scaffold_project', 'bridge_build_lad_block', 'bridge_build_classic_hmi',
+    'bridge_instantiate_lad_template', 'bridge_patch_lad_block'].includes(rawLower)) {
     return args.dryRun === false ? TOOL_RISK_LEVELS.WRITE : TOOL_RISK_LEVELS.READ;
   }
-  if (rawLower === 'bridge_session_status' || (rawLower === 'bridge_build_and_import_scl' && args.dryRun === true)) {
+  if (['bridge_session_status', 'bridge_get_tool_guide'].includes(rawLower) ||
+      (rawLower === 'bridge_build_and_import_scl' && args.dryRun === true)) {
     return TOOL_RISK_LEVELS.READ;
   }
 

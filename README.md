@@ -13,12 +13,12 @@
 
 ### 1. 已跑通并具备实用价值的能力
 - **多版本探测与严格版本隔离（V16–V21）**：通过注册表、运行进程与磁盘路径兜底识别本机博途版本与 Openness PublicAPI（兼容 V16 无 `\net48` 结构与 V21 模块化拆分）。在 V16–V19 环境下自动锁定 `universal-bridge`，物理拦截 `minVersion >= 20` 的工具调用并返回结构化 `VERSION_MISMATCH` 错误。
-- **V16 离线自动编程完整闭环**：在原有 24 项通用 Bridge 动作基础上，新增 **10 项 V16 专用工具**，打通 **常驻无界面会话 → JSON DSL 确定性生成 SimaticML XML → 导入 → 编译 → 归一化诊断与失败回滚 → 保存重开回读** 的完整链路：
+- **V16 离线自动编程完整闭环**：在原有 24 项通用 Bridge 动作基础上，新增 **13 项 V16 专用工具**，打通 **常驻无界面会话 → 梯级文本/JSON DSL/原生模板 → IR 自动布线与 SimaticML 离线预检 → 导入 → 编译 → 归一化诊断与失败回滚 → 保存重开回读** 的完整链路：
   - **性能可用**：借助长驻 PowerShell Worker 与 Windows Job Object（`v16PortalProcessJob.cs`），工程读取从冷启 `15.79s` 降至同会话 `0.20s`，SCL/LAD/经典 HMI 覆写编译稳定在 `1.2s–3.0s`，关闭或异常终止无僵尸 `Siemens.Automation.Portal` 进程残留。
-  - **LAD 梯形图主力支持**：通过确定性编译器 `ladXmlBuilder.js`（JSON DSL → V16 SimaticML），避免大模型手写脆弱 XML；已对照 V16 原生导出黄金样本完成 18 网络契约回归，覆盖触点/串并联/线圈/沿检测、IEC 定时器（`TON`/`TOF`/`TP`）与计数器（`CTU`/`CTD`/`CTUD`）、比较/算术/`Calc`/`Move`/`Convert` 及自定义 `FC`/`FB` 调用，在 V16 虚拟机实测编译 **0 错误、0 警告**，编译失败自动回滚。
+  - **LAD 架构重构评估（从硬编码 XML 演进为分流与多层编译）**：针对手写 SimaticML `FlgNet` 复杂度高的问题，现已确立 **“SCL 为主、LAD 分层实现”** 架构：复杂状态机与算法下沉至 `bridge_build_and_import_scl`，LAD 侧支持 **原生模板实例化（`bridge_instantiate_lad_template`）**、**Round-trip 网络级增量补丁（`bridge_patch_lad_block`）** 以及 **指令注册表（`ladInstructionRegistry.js`）+ 两阶段 IR 路由（`ladIrRouter.js`）+ `rungText` 梯级文本语法糖（`ladRungSugar.js`）+ 离线 SimaticML 预检（`ladXmlValidator.js`）**；在 V16 虚拟机实测含 SCL FB 多重背景调用的 5 网络 LAD 编译 **0 错误、0 警告**，悬空 `IdentCon` 与语法错误可在毫秒级离线拦截。
   - **经典 WinCC Advanced/Comfort HMI 自动化**：通过 `classicHmiXmlBuilder.js` 支持变量表及 4 类常用控件（只读/读写 I/O 域、静态文本、带 `SetBit`/`ResetBit`/`InvertBit`/`ActivateScreen` 事件按钮、可见性与两段颜色外观动画），内置画面编号冲突预检，在 TP700 Comfort 样板实测编译 **0 错误、0 警告**。
 - **工程安全与治理底座**：默认 `read-only` 冷启动、三级安全模式（`read-only` / `read-write` / `full`）、高危删除强制人工审批、单项目写锁、多格式源码预检（SCL/S7DCL/XML 自动补 UTF-8 BOM 与保留字检查）、快照备份与审计日志。
-- **可验证的自动化测试基线**：`tests/` 共 12 个测试文件，其中 **11 组纯离线单元测试（111 项用例）全部通过（111/111）**，覆盖探测、桥接、网关门禁、Agent 协议、HTTP/SSE 服务、常驻会话边界、LAD/HMI XML 编译器及编译诊断解析器。
+- **可验证的自动化测试基线**：`tests/` 共 16 个测试文件，其中 **15 组纯离线单元测试（135 项用例）全部通过（135/135）**，覆盖探测、桥接、网关门禁、Agent 协议、HTTP/SSE 服务、常驻会话边界、LAD IR/语法糖/模板/XML 校验、HMI 编译器及编译诊断解析器。
 
 ### 2. 当前已知边界与待演进项
 - **V16 硬件与集成连接仍基于样板起步**：受限于 V16 经典 HMI Openness 对集成连接的原生限制，`bridge_scaffold_project` 及经典 HMI 联调基于随仓库交付的 `examples/V16PanelTemplate.zip`（CPU 1212C V4.4 + TP700 Comfort），尚不支持纯 API 从零组装复杂第三方硬件机架与集成连接。
@@ -41,7 +41,7 @@ flowchart TD
     DET["环境探测与能力矩阵 (src/detector)<br/>windowsProbe | scanner | router | doctor | capabilityMatrix"]
 
     subgraph V16_CORE["Universal Openness Bridge 与 V16 专用闭环 (src/bridge)"]
-        DSL["确定性 XML 编译器与诊断解析<br/>ladXmlBuilder | classicHmiXmlBuilder | compileDiagnosticsParser"]
+        DSL["LAD/HMI 分层编译、模板与预检<br/>ladRungSugar + ladIrRouter + ladXmlBuilder<br/>ladTemplateEngine | ladRoundtrip | ladXmlValidator | classicHmiXmlBuilder"]
         SESS["V16 常驻无界面会话底座<br/>v16SessionManager + v16-session-worker.ps1 + v16PortalProcessJob.cs"]
         RUN["单次 Openness Runner (V16–V21 24项动作)<br/>openness-runner.ps1 + v16-project-actions.ps1 + v16-scaffold.ps1"]
     end
@@ -72,7 +72,7 @@ flowchart TD
 
 | 博途主版本 | 引擎路由 | PublicAPI 目录特征 | 可用能力范围 | 跨版本防护 |
 | :--- | :--- | :--- | :--- | :--- |
-| **V16** | `universal-bridge`（原生槽位 `v16`） | `PublicAPI\V16\Siemens.Engineering.dll`（无 `net48`） | 网关内置工具 + **24 项通用 Bridge 动作** + **10 项 V16 专用工具**（常驻会话 / LAD / 经典 HMI / SCL / Scaffold） | 拦截 `minVersion >= 20` 工具，返回 `VERSION_MISMATCH`；禁止拉起 V21 Worker |
+| **V16** | `universal-bridge`（原生槽位 `v16`） | `PublicAPI\V16\Siemens.Engineering.dll`（无 `net48`） | 网关内置工具 + **24 项通用 Bridge 动作** + **13 项 V16 专用工具**（常驻会话 / LAD / 模板与增量 / 经典 HMI / SCL / Scaffold） | 拦截 `minVersion >= 20` 工具，返回 `VERSION_MISMATCH`；禁止拉起 V21 Worker |
 | **V17 – V19** | `universal-bridge`（槽位 `v16_19`） | `PublicAPI\V17..V19\Siemens.Engineering.dll` | 网关内置工具 + **24 项通用 Bridge 动作** | 拦截 `minVersion >= 20` 及 `V16-only` 工具 |
 | **V20** | `universal-bridge` / 外部 V20 Worker | `PublicAPI\V20\` | 按实际挂载引擎能力暴露 | 校验工程 `.apXX` 后缀与 Worker 版本一致 |
 | **V21** | `openness-mcp-v21` + Bridge | `PublicAPI\V21\net48\Siemens.Engineering.*.dll` | **238+ V21 原生 MCP 工具** + 24 项通用 Bridge 动作 | 隐藏并拒绝 `V16-only` 工具，要求版本严格匹配 |
@@ -81,22 +81,25 @@ flowchart TD
 
 ## 四、MCP 工具清单
 
-### 1. V16 专用自动化闭环工具（10 项，仅 V16 暴露）
+### 1. V16 专用自动化闭环工具（13 项，仅 V16 暴露）
 
-全部定义见 [src/bridge/v16Tools.js](src/bridge/v16Tools.js) 与 [docs/V16_OPENNESS.md](docs/V16_OPENNESS.md)：
+全部定义见 [src/bridge/v16Tools.js](src/bridge/v16Tools.js)、[docs/V16_OPENNESS.md](docs/V16_OPENNESS.md) 与 [docs/V16_MCP_TOOL_GUIDE.md](docs/V16_MCP_TOOL_GUIDE.md)：
 
 | MCP 工具名 | 风险等级 | 核心能力与行为 |
 | :--- | :--- | :--- |
 | `bridge_session_start` | `write` | 预热 V16 PublicAPI `16.0.0.0` 无界面常驻实例并按需打开工程，返回 `workerPid`、`portalId` |
 | `bridge_session_status` | `read` | 查询当前 V16 常驻会话状态、Portal PID 与已打开工程路径 |
 | `bridge_session_close` | `write` | 关闭常驻会话并借助 Windows Job Object 干净释放 Portal 进程 |
-| `bridge_build_lad_block` | `write`（预览时 `read`） | 接收 [LAD JSON DSL](docs/V16_LAD_DSL_SPEC.md)，默认 `dryRun: true` 离线校验并预览 XML；真实执行支持导入、编译、`parsedDiagnostics` 诊断、失败自动回滚与条件保存 |
+| `bridge_build_lad_block` | `write`（预览时 `read`） | 接收 [LAD JSON DSL](docs/V16_LAD_DSL_SPEC.md) 或 [rungText 梯级表达式](docs/V16_LAD_SUGAR_GUIDE.md)，经 IR 自动布线与离线 XML 预检后预览/导入、编译、自动回滚与条件保存 |
+| `bridge_instantiate_lad_template` | `write`（预览时 `read`） | 基于 V16 原生 LAD 模板（启保停、联锁、报警锁存复位、SCL FB 调用封装）做参数化实例化（省略模板 ID 可列出可用模板） |
+| `bridge_patch_lad_block` | `write`（预览时 `read`） | 按网络对现有 LAD 块做 Round-trip 增量修改（替换操作数、修改标题注释或追加标准网络），保留既有接线 |
 | `bridge_build_and_import_scl` | `write`（预览时 `read`） | 一键完成 SCL 预检、生成/覆写 PLC 块、编译、归一化诊断与可选保存，编译失败不保存 |
 | `bridge_build_classic_hmi` | `write`（预览时 `read`） | 接收 [经典 HMI JSON DSL](docs/V16_CLASSIC_HMI_DSL_SPEC.md)，默认离线预览变量表与画面 XML；真实执行导入、画面编号防冲突检查、编译诊断与条件保存 |
 | `bridge_import_hmi_tags` | `write` | 独立导入/覆写 V16 经典 HMI 根变量表 XML（支持 `save: false` 暂存会话） |
 | `bridge_import_hmi_screen` | `write` | 独立导入/覆写 V16 经典 HMI 画面 XML（支持 `save: false` 暂存会话） |
 | `bridge_compile_hmi` | `write` | 独立编译指定经典 HMI 软件并返回原始消息树及 `parsedDiagnostics` |
 | `bridge_scaffold_project` | `write`（预览时 `read`） | 基于样板工程一次性创建 PLC + 经典 HMI 工程、导入对象、双侧编译、保存并重开回读校验 |
+| `bridge_get_tool_guide` | `read` | 离线查询 V16 MCP 工具选型建议、参数约束与可直接复制的 JSON-RPC 请求示例 |
 
 ### 2. Universal Openness Bridge 通用动作（24 项，V16–V21 全兼容）
 
@@ -131,6 +134,8 @@ flowchart TD
 | **SCL 一键闭环** | 新建 `9.008s`、覆写 `1.196s`（**0 错误、0 警告**）；故意语法错误 `0.405s` 返回结构化诊断且保留原编译块未污染 |
 | **经典 HMI 闭环** | 离线预览 `5ms`；首次导入变量表+4类控件画面编译保存 `18.024s`，同会话覆写 `2.974s`（均 **0 错误、0 警告**）；重复画面编号 `0.178s` 拦截不落盘；重开回读再编译 **0 错误、0 警告** |
 | **全链路 Scaffold** | 从交付包 [examples/V16PanelTemplate.zip](examples/V16PanelTemplate.zip) 解包生成 PLC + HMI 工程，双侧编译 **0 错误、0 警告**，重开回读 `ValueField → ReadValue → PLC_Link → DemoValue` 绑定链一致 |
+| **LAD 模板与增量补丁** | 原生模板实例化调用 `DInt` SCL 多重背景实例 `2.482s`（**0 错误、0 警告**）；局部换符号、改标题与追加网络 `1.322s`（**0 错误、0 警告**）；重开导出与再编译 `2.555s` 均一致 |
+| **LAD `rungText` 与 IR/预检** | 语法错误离线预检 `4.21ms`、悬空 `IdentCon` 拦截 `14.54ms`；`rungText` 展开与 IR 布线约 `9ms`；5 网络 LAD FB（含 SCL FB 多重背景、IEC 定时器/计数器）编译保存 `4.985s`（**0 错误、0 警告**） |
 | **24 项通用动作回归** | 探测、建工程、归档、导出/导入、交叉引用、PROFINET 修改及 5 项受控删除均在独立工程副本逐项通过 |
 
 ---
@@ -195,12 +200,14 @@ tia-mcp-studio/
 │   ├── V16_OPENNESS.md              # V16 专用工具清单、会话语义与操作指南
 │   ├── V16_TEST_RESULT.md           # V16 VMware 实机联调与回归证据
 │   ├── V16_LAD_DSL_SPEC.md          # LAD 梯形图 JSON DSL 规范
+│   ├── V16_LAD_SUGAR_GUIDE.md       # LAD rungText 梯级文本语法糖指南
+│   ├── V16_MCP_TOOL_GUIDE.md        # V16 MCP 工具选型、参数与 JSON-RPC 完整手册
 │   ├── V16_CLASSIC_HMI_DSL_SPEC.md  # 经典 WinCC Advanced/Comfort HMI JSON DSL 规范
 │   ├── UPSTREAM_CAPABILITIES.md     # 14 个上游开源仓库能力提炼
-│   └── fixtures/                    # V16 原生导出的 LAD 与经典 HMI 黄金 XML 样本
+│   └── fixtures/                    # V16 原生导出的 LAD（含原生模板）与经典 HMI 黄金 XML 样本
 ├── examples/            # V16 样例 spec 与 V16PanelTemplate.zip 样板工程包
 ├── scripts/             # V16 端到端验证脚本、图标生成与便携打包脚本
-├── tests/               # 12 个测试套件（11 组离线单测 111 项 + 1 组 Electron/打包 E2E 测试）
+├── tests/               # 16 个测试套件（15 组离线单测 135 项 + 1 组 Electron/打包 E2E 测试）
 ├── upstream/            # 整合参考的 14 个开源上游项目（详见 THIRD-PARTY-NOTICES.md）
 └── LICENSE              # MIT License
 ```
@@ -209,14 +216,15 @@ tia-mcp-studio/
 
 ## 八、测试验证
 
-### 离线单元测试（无需 Electron 打包产物，当前 `main` 实测 `111/111` 通过）
+### 离线单元测试（无需 Electron 打包产物，当前 `main` 实测 `135/135` 通过）
 
 ```powershell
-node --test tests/agent.test.js tests/bridge.test.js tests/classicHmiBuilder.test.js tests/compileDiagnosticsParser.test.js tests/detector.test.js tests/gateway.test.js tests/ladBuilder.test.js tests/server.test.js tests/v16ProjectActions.test.js tests/v16Scaffold.test.js tests/v16ScaffoldIntegration.test.js
+node --test tests/agent.test.js tests/bridge.test.js tests/classicHmiBuilder.test.js tests/compileDiagnosticsParser.test.js tests/detector.test.js tests/gateway.test.js tests/ladBuilder.test.js tests/ladIrAndValidator.test.js tests/ladMcpIntegration.test.js tests/ladRungSugar.test.js tests/ladTemplateRoundtrip.test.js tests/server.test.js tests/v16ProjectActions.test.js tests/v16Scaffold.test.js tests/v16ScaffoldIntegration.test.js
 ```
 
 涵盖模块：
 - `tests/ladBuilder.test.js`（11 项）：LAD 三层指令编译、非法拓扑拦截及 18 网络 V16 黄金样本逐网络比对；
+- `tests/ladIrAndValidator.test.js`、`tests/ladRungSugar.test.js`、`tests/ladTemplateRoundtrip.test.js`、`tests/ladMcpIntegration.test.js`（24 项）：指令注册表、IR 自动布线、`rungText` 语法糖、原生模板实例化、Round-trip 增量补丁、SimaticML 离线校验与 MCP 集成；
 - `tests/classicHmiBuilder.test.js`（9 项）：经典 HMI 变量表与 4 类控件/事件/动画编译及 V16 黄金样本深度比对；
 - `tests/compileDiagnosticsParser.test.js`（12 项）：嵌套 Openness 消息树、文本日志、错误归类、`repairHint` 及循环引用边界；
 - `tests/v16ProjectActions.test.js`（11 项）：V16 工具版本隔离、`read-only` 阻断、常驻会话预热失败回收、关闭超时与迟到行防护；

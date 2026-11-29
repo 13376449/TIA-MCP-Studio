@@ -64,3 +64,38 @@
 `bridge_import_hmi_tags` 和 `bridge_import_hmi_screen` 显式传入 `save: false`，返回 `saved=false`。会话内可读回两个临时对象，关闭重开后两者均未落盘。端到端脚本返回退出码 0。复查临时传输文件、HMI 请求目录和测试工程副本均为 0，Portal 进程列表恢复到测试前的两个 PID。
 
 宿主机离线测试 111 项全部通过，V16–V21 通用 Bridge 动作计数为 24。离线统计的范围为 `tests/` 中除依赖 Electron 和 Windows 打包产物的 `e2e.test.js` 外的测试文件。
+
+## LAD 架构重构 P0
+
+2026 年 11 月 29 日在 VMware 中使用 TIA Portal V16 PublicAPI `16.0.0.0`、Node.js `24.14.1` 和带 S7-1200 CPU 1212C V4.4 的样板工程副本。四个模板由 V16 Openness 原生导出，导出前逐个编译均为 0 错误、0 警告。 [模板清单和来源](fixtures/v16-lad/templates/README.md)
+
+| MCP 操作 | 耗时 | 验证 |
+| --- | ---: | --- |
+| 预热并打开样板副本 | 13.839 秒 | 冷启常驻 Portal |
+| SCL 生成 `P0ValueCore` | 13.282 秒 | 0 错误、0 警告，保存成功 |
+| 模板生成 `P0LineLogic` | 2.482 秒 | LAD 调用 `DInt` SCL 多重背景实例，0 错误、0 警告，保存成功 |
+| 局部换符号、改标题和追加许可网络 | 1.322 秒 | 复用 `AlternateEnable`，新增 `AuxPermit` 和 `AuxAuthorized`，0 错误、0 警告，保存成功 |
+| 未声明全局操作数 | 0.649 秒 | 1 错误、0 警告。诊断定位 `P0RollbackProbe` 的网络 1，含 `repairHint`。`saved=false`、`rolledBack=true`、`rollbackCompiled=true` |
+| 重开、导出回读、再编译 | 12.583 秒、7.002 秒、2.555 秒 | 读回 2 个网络、修改后的标题和操作数，再编译 0 错误、0 警告 |
+
+上述提交前测试经 MCP stdio 执行，测试脚本退出码为 0。增量预览给新网络分配新十进制 UId。V16 导入后原生导出会按网络重编号，连接关系和符号回读一致。客户机临时传输文件、请求目录、备份和测试副本均为 0，Portal 进程列表恢复到测试前状态。
+
+宿主机 120 项离线测试全部通过，其中 9 项覆盖模板、增量操作、门禁和手册。通用 Bridge 仍为 24 项。便携目录包验证可以加载 4 个模板和 42 项工具手册。 [工具手册](V16_MCP_TOOL_GUIDE.md)
+
+## LAD 架构重构批次 2
+
+2026 年 11 月 29 日在 VMware Windows 10 客户机，使用 TIA Portal V16 PublicAPI `16.0.0.0`、Node.js `24.14.1` 和 S7-1200 CPU 1212C V4.4 的样板工程副本。通过 MCP stdio 编译 SCL FB `LadBatch2Core`，再用纯 `rungText` 创建 `LadBatch2Line`（FB760）。五个网络覆盖启保停自保持、工艺联锁、TON、CTU、比较、Move 和 SCL FB 多重背景调用。`callInterfaces` 为调用网络提供形参名称、区段和类型。
+
+| MCP 操作 | 耗时 | 结果 |
+| --- | ---: | --- |
+| 语法错误拦截 | 4.21 毫秒 | 真实执行请求在预检阶段失败。返回网络 2、第 2 行、第 3 列 |
+| 语法糖展开、IR 布线和 XML 预览 | 约 9 毫秒 | `xmlValidation.valid=true`，错误列表为空 |
+| 悬空 `IdentCon` 引用拦截 | 14.54 毫秒 | `bridge_patch_lad_block` 离线开启 `validateXml`，在网络 1 的第 2 条 `Wire` 返回无效引用诊断 |
+| 预热并打开样板 | 13.088 秒 | 常驻 Portal 启动 |
+| 生成 SCL FB | 13.118 秒 | 0 错误、0 警告 |
+| 生成、导入、编译并保存 LAD FB | 4.985 秒 | 0 错误、0 警告，`xmlValidation.valid=true` |
+| 重开、导出回读、再编译 | 12.866、7.978、2.252 秒 | 回读原生 LAD 五个网络、IEC 指令和 SCL 多重背景调用。再次编译 0 错误、0 警告 |
+
+两次负向调用发生在预热前，前后会话均未启动。端到端脚本退出码为 0。清理后复查临时传输文件、请求、源码、备份和工程副本均为 0，Portal 进程恢复至测试前的 PID 列表。
+
+宿主机全量离线测试 135 项全部通过，包含原有 111 项、P0 9 项、P1/P2 9 项和本批次 6 项。通用 Bridge 动作仍为 24 项。四份原生模板通过离线检查，原生增量修改可通过 `validateXml: true` 启用相同规则。 [工具手册](V16_MCP_TOOL_GUIDE.md#bridge_build_lad_block)

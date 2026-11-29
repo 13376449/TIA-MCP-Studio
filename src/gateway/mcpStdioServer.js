@@ -13,34 +13,15 @@ import { preflightScl } from './preflightScl.js';
 import { GATEWAY_EVENTS, WORKER_STATES } from '../shared/contracts.js';
 import * as detector from '../detector/index.js';
 import { createUniversalBridge } from '../bridge/index.js';
-import { V16_TOOL_SCHEMAS } from '../bridge/v16Tools.js';
+import { getBuiltinCatalogTools } from './toolCatalog.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_STUDIO_ROOT = path.resolve(__dirname, '..', '..');
 
-const BUILTIN_TOOLS = [
-  {
-    name: 'preflight_scl',
-    description: '对 SCL 源代码执行静态预检（检测 UTF-8 BOM 中文乱码风险、保留字冲突与基本块结构闭合）。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        content: { type: 'string', description: 'SCL 源代码文本' },
-        filePath: { type: 'string', description: '可选 SCL 文件路径' },
-        hasBom: { type: 'boolean', description: '可选显式声明是否包含 UTF-8 BOM' },
-      },
-    },
-  },
-  {
-    name: 'gateway_status',
-    description: '获取 TIA MCP Studio 网关当前安全模式、写锁状态与 Worker 运行状态。',
-    inputSchema: {
-      type: 'object',
-      properties: {},
-    },
-  },
-];
+const publicTool = ({ name, description, inputSchema }) => ({ name, description, inputSchema });
+const BUILTIN_TOOLS = getBuiltinCatalogTools().filter((item) => item.source === 'gateway').map(publicTool);
+const BUILTIN_NAMES = new Set(BUILTIN_TOOLS.map(({ name }) => name));
 
 function writeRpcResponse(id, result) {
   const payload = JSON.stringify({ jsonrpc: '2.0', id, result });
@@ -128,16 +109,7 @@ async function main() {
           const scoped = controller.searchTools({ version: curVersion });
           const bridgeTools = (scoped.items || [])
             .filter((item) => item.source === 'universal-bridge')
-            .map((item) => ({
-              name: item.name,
-              description: item.description,
-              inputSchema: V16_TOOL_SCHEMAS.get(item.name) ?? {
-                type: 'object',
-                properties: Object.fromEntries(
-                  (item.parameters || []).map((p) => [p, { type: 'string', description: p }]),
-                ),
-              },
-            }));
+            .map(publicTool);
           writeRpcResponse(id, {
             tools: [...BUILTIN_TOOLS, ...bridgeTools],
           });
@@ -185,7 +157,8 @@ async function main() {
         // 仅在 V20+ 且非 bridge_* 工具时才按需拉起对应版本的 Openness MCP Worker；V16–V19 严禁拉起 V21 Worker
         const curVersion = await controller.resolveActiveVersion();
         const isBridgeCall = String(toolName || '').toLowerCase().startsWith('bridge_');
-        if (!isBridgeCall && curVersion >= 20 && controller.getStatus().worker.state === WORKER_STATES.STOPPED) {
+        if (!isBridgeCall && !BUILTIN_NAMES.has(toolName) &&
+          curVersion >= 20 && controller.getStatus().worker.state === WORKER_STATES.STOPPED) {
           try {
             await controller.startWorker({ preferredVersion: curVersion });
           } catch (startErr) {

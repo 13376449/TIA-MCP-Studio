@@ -25,6 +25,8 @@
     },
     "files": [
       "src/**/*",
+      "docs/fixtures/v16-lad/templates/**/*",
+      "docs/V16_MCP_TOOL_GUIDE.md",
       "package.json",
       "!dist/**/*",
       "!data/**/*",
@@ -73,5 +75,8 @@
   "devDependencies": {
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "0.9.12"
   }
 }

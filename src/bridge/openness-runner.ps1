@@ -37,6 +37,8 @@
   [string]$Version = '21',
   [string]$ProjectPath = '',
   [string]$BlockName = '',
+  [string]$ExpectedLadPath = '',
+  [string]$NativeLad = 'false',
   [string]$OutputPath = '',
   [string]$SourcePath = '',
   [string]$TargetName = '',
