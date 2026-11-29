@@ -209,11 +209,12 @@ function Invoke-V16LadBuild {
   $override = [Siemens.Engineering.ImportOptions]::Override
   $result = @{ ok = $false; stage = 'import'; imported = @(); compiled = $false; saved = $false; blockName = $BlockName; name = $plc.name }
   $backup = $null
+  $attempted = $false
   $imported = $false
   $keep = $false
   try {
     $culture = $project.LanguageSettings.EditingLanguage.Culture.Name
-    if ($culture -and $culture -ne 'en-US') {
+    if (-not $ExpectedLadPath -and $culture -and $culture -ne 'en-US') {
       $xml = [xml][IO.File]::ReadAllText($SourcePath)
       foreach ($node in $xml.SelectNodes('//MultilingualTextItem/AttributeList/Culture')) {
         $node.InnerText = $culture
@@ -223,10 +224,20 @@ function Invoke-V16LadBuild {
       }
       $xml.Save($SourcePath)
     }
-    if ($existing -and $AutoCompile -ne 'false') {
+    if ($ExpectedLadPath -and -not $existing) {
+      throw 'The source block no longer exists. Export it again before retrying.'
+    }
+    if ($existing -and ($AutoCompile -ne 'false' -or $NativeLad -eq 'true')) {
       $backup = Join-Path ([IO.Path]::GetTempPath()) ("tia-v16-lad-backup-" + [Guid]::NewGuid().ToString('N') + ".xml")
       $existing.Export([IO.FileInfo]$backup, [Siemens.Engineering.ExportOptions]::WithDefaults)
     }
+    if ($ExpectedLadPath) {
+      $creationTimestamp = '(?s)(<DocumentInfo>\s*<Created>)[^<]*(</Created>)'
+      $expected = [IO.File]::ReadAllText($ExpectedLadPath) -creplace $creationTimestamp, '$1$2'
+      $current = [IO.File]::ReadAllText($backup) -creplace $creationTimestamp, '$1$2'
+      if ($expected -cne $current) { throw 'The source LAD block changed after export. Export it again before retrying.' }
+    }
+    $attempted = $true
     $objects = $blocks.Import([IO.FileInfo]$SourcePath, $override)
     $imported = $true
     $result.imported = @(foreach ($item in $objects) { [string]$item.Name })
@@ -237,20 +248,25 @@ function Invoke-V16LadBuild {
       $result.compiled = $compiled.errors -eq 0 -and $compiled.state -ne 'Error'
       if (-not $result.compiled) { return $result }
     }
-    $keep = $true
+    $keep = $NativeLad -ne 'true'
     if ($saveRequested) {
       $result.stage = 'save'
       Save-OpennessProject
       $result.saved = $true
     }
+    $keep = $true
     $result.ok = $true
   } catch {
     $result.error = $_.Exception.GetBaseException().Message
   } finally {
     try {
-      if ($imported -and -not $keep) {
+      if (($imported -or ($attempted -and $NativeLad -eq 'true')) -and -not $keep) {
         if ($backup) { $null = $blocks.Import([IO.FileInfo]$backup, $override) }
-        else { foreach ($item in $objects) { $item.Delete() } }
+        elseif ($imported) { foreach ($item in $objects) { $item.Delete() } }
+        else {
+          $created = Find-PlcBlockByName $rootGroup $BlockName
+          if ($created) { $created.Delete() }
+        }
         $result.rolledBack = $true
         # Reimporting the original XML marks the block inconsistent until V16 compiles it again.
         $restored = Get-V16CompileResult $plc.software $plc.name

@@ -1,0 +1,71 @@
+{
+  "engineering": "V16",
+  "templates": [
+    {
+      "id": "start_stop_interlock",
+      "file": "start_stop_interlock.xml",
+      "blockType": "FB",
+      "scenario": "Start, stop and seal-in with a process permissive",
+      "slots": {
+        "symbols": {
+          "start": { "member": "StartRequest", "dataType": "Bool" },
+          "stop": { "member": "StopRequest", "dataType": "Bool" },
+          "permissive": { "member": "Permissive", "dataType": "Bool" },
+          "running": { "member": "Running", "dataType": "Bool" }
+        }
+      },
+      "example": { "blockName": "LineRunControl", "blockNumber": 740, "start": "StartButton", "running": "RunCommand" }
+    },
+    {
+      "id": "scl_fb_call_wrapper",
+      "file": "scl_fb_call_wrapper.xml",
+      "blockType": "FB",
+      "scenario": "Gate a call to an SCL FB with a local multi-instance. The callee must expose ValueIn and ValueOut as Int.",
+      "slots": {
+        "symbols": {
+          "enable": { "member": "CallEnable", "dataType": "Bool" },
+          "alternateEnable": { "member": "AlternateEnable", "dataType": "Bool" },
+          "valueIn": { "member": "RequestedValue", "dataType": "Int" },
+          "valueOut": { "member": "ResultValue", "dataType": "Int" },
+          "instance": { "member": "Core", "dataType": "\"LadTemplateCore\"" }
+        },
+        "callee": { "name": "LadTemplateCore", "instance": "Core" },
+        "valueType": {
+          "members": ["RequestedValue", "ResultValue"],
+          "pins": ["ValueIn", "ValueOut"],
+          "allowed": ["Int", "DInt", "Real"]
+        }
+      },
+      "example": { "blockName": "CoreInterlock", "blockNumber": 741, "callee": "RecipeCore", "instance": "Recipe" }
+    },
+    {
+      "id": "alarm_latch_reset",
+      "file": "alarm_latch_reset.xml",
+      "blockType": "FB",
+      "scenario": "Latch a fault and accept a manual reset once the fault has cleared",
+      "slots": {
+        "symbols": {
+          "fault": { "member": "FaultActive", "dataType": "Bool" },
+          "reset": { "member": "ResetRequest", "dataType": "Bool" },
+          "alarm": { "member": "AlarmActive", "dataType": "Bool" }
+        }
+      },
+      "example": { "blockName": "TankAlarmLatch", "blockNumber": 742, "fault": "HighLevel", "alarm": "HighLevelAlarm" }
+    },
+    {
+      "id": "interlock_network",
+      "file": "interlock_network.xml",
+      "blockType": "FB",
+      "fragment": true,
+      "scenario": "Append one standard interlock network with two contacts and an output coil",
+      "slots": {
+        "symbols": {
+          "request": { "member": "Request", "dataType": "Bool" },
+          "permit": { "member": "Permit", "dataType": "Bool" },
+          "output": { "member": "Permitted", "dataType": "Bool" }
+        }
+      },
+      "example": { "request": "AuxRequest", "permit": "AuxPermit", "output": "AuxAllowed", "title": "Auxiliary interlock" }
+    }
+  ]
+}

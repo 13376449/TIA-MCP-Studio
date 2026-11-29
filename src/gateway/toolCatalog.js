@@ -8,7 +8,7 @@ import path from 'node:path';
 import { classifyToolRisk } from './accessGate.js';
 import { resolveStudioPaths } from '../shared/runtimePaths.js';
 import { V16_SCAFFOLD_TOOL } from '../bridge/v16ScaffoldSpec.js';
-import { V16_PROJECT_TOOLS } from '../bridge/v16Tools.js';
+import { V16_PROJECT_TOOLS, V16_TOOL_SCHEMAS } from '../bridge/v16Tools.js';
 
 /** 网关与 Universal Bridge 内置工具清单 */
 const BUILTIN_CATALOG_TOOLS = [
@@ -286,6 +286,83 @@ const BUILTIN_CATALOG_TOOLS = [
   },
 ];
 
+const textField = (description, examples) => ({ type: 'string', description, examples: [examples] });
+const flag = (description, value) => ({ type: 'boolean', default: value, description });
+const fields = {
+  version: textField('目标工程的 TIA 主版本。V16 请显式填写 "16"。缺省由工程扩展名或网关活跃版本推断。', '16'),
+  projectPath: textField('网关主机上的绝对 .ap16 路径。V16 已打开目标工程的常驻会话可省略。', 'C:\\TIA\\Demo\\Demo.ap16'),
+  project: textField('创建用的绝对 .ap16 路径，也决定工程名称。目标工程应尚未存在。', 'C:\\TIA\\MyNewProject\\MyNewProject.ap16'),
+  plcName: textField('工程内 PLC 软件名或设备名。建议明确填写以避免默认选择首台 PLC。', 'PLC_1'),
+  blockName: textField('程序块的工程名称。大小写不影响 V16 现有块查找。', 'Main'),
+  deviceName: textField('工程中的设备名称。PROFINET 更新时以此定位设备。', 'PLC_1'),
+  outputPath: textField('网关主机上的绝对输出文件路径，例如 XML 或 .zap16。省略时由 runner 选择。', 'C:\\TIA\\Exports\\Main.xml'),
+  sourcePath: textField('网关主机可读的绝对源文件路径，与 content 二选一。', 'C:\\TIA\\Imports\\Block.xml'),
+  content: textField('完整内联源码或 XML 字符串。导入时可代替 sourcePath。', 'FUNCTION "Demo" : Void\nBEGIN\nEND_FUNCTION'),
+  filePath: textField('可读文件的绝对路径，用于预检读取或帮助识别格式。', 'C:\\TIA\\Imports\\Demo.scl'),
+  format: { type: 'string', enum: ['scl', 'xml', 's7dcl', 'auto'], default: 'scl', description: '源码预检格式，默认 scl。auto 按文本及文件名判断。' },
+  hasBom: { type: 'boolean', description: '可选 UTF-8 BOM 提示。省略时根据文件内容检查。' },
+  autoFix: flag('为支持的格式提供修复后的文本。默认 false，预检不会修改磁盘文件。', false),
+  autoCompile: flag('遇到不一致的程序块时先尝试编译再导出。默认 true。', true),
+  dryRun: flag('默认 false。true 只返回 runner 执行计划，安全门禁按原动作执行。', false),
+  headless: flag('true 由 runner 打开给定路径。false 时可附加 Portal 或复用 V16 会话。', false),
+  targetName: textField('工程里的精确对象名。删除标签时支持 TableName::TagName。', 'DemoTable'),
+  ipAddress: textField('工程 PROFINET 节点的 IPv4 地址。至少填写 ipAddress 或 subnetMask。', '192.168.10.20'),
+  subnetMask: textField('IPv4 点分十进制子网掩码。', '255.255.255.0'),
+  devices: {
+    type: 'array', description: '待离线校验的 PROFINET 设备列表。每条记录填写名称和 IPv4 地址。',
+    items: {
+      type: 'object', required: ['name', 'ip'], properties: {
+        name: textField('符合 RFC 1123 的设备名。', 'line-plc'),
+        ip: textField('点分十进制 IPv4 地址。', '192.168.10.20'),
+        subnetMask: { ...textField('IPv4 子网掩码，默认 255.255.255.0。', '255.255.255.0'), default: '255.255.255.0' },
+        routerIp: textField('可选网关 IPv4 地址。', '192.168.10.1'),
+        deviceType: { ...textField('设备类型，默认 IO-Device。', 'IO-Controller'), default: 'IO-Device' },
+      },
+    },
+  },
+  action: { enum: ['status', 'update', 'start', 'stop', 'trigger'], default: 'status', description: '分别为查询、更新、启用、停用和立即执行自动保存。' },
+  enabled: { type: 'boolean', description: '仅 update 使用。缺省保留当前开关。' },
+  intervalMinutes: { type: 'number', minimum: 1, description: '自动保存间隔分钟数。缺省保留当前值。' },
+  snapshotBeforeSave: { type: 'boolean', description: '保存前是否建立快照，省略时沿用配置。' },
+};
+
+const parameterOverrides = {
+  bridge_create_project: ['version', 'projectPath'],
+  bridge_archive_project: ['version', 'projectPath', 'outputPath'],
+  bridge_export_block: ['version', 'projectPath', 'plcName', 'blockName', 'outputPath', 'autoCompile'],
+  bridge_export_tags: ['version', 'projectPath', 'plcName', 'targetName'],
+  bridge_export_udt: ['version', 'projectPath', 'plcName'],
+  bridge_export_hmi: ['version', 'projectPath'],
+  bridge_set_profinet: ['version', 'projectPath', 'deviceName', 'ipAddress', 'subnetMask'],
+  bridge_get_cross_references: ['version', 'projectPath', 'plcName', 'blockName'],
+  tia_autosave_control: ['action', 'enabled', 'intervalMinutes', 'version', 'projectPath', 'snapshotBeforeSave'],
+};
+const requiredParameters = {
+  bridge_create_project: ['projectPath'],
+  bridge_export_block: ['blockName'],
+  bridge_set_profinet: ['deviceName'],
+  bridge_delete_device: ['deviceName'],
+  bridge_delete_block: ['blockName'],
+  bridge_delete_tag_table: ['targetName'],
+  bridge_delete_tag: ['targetName'],
+  bridge_delete_udt: ['targetName'],
+  tia_profinet_validate: ['devices'],
+};
+
+export function getBuiltinCatalogTools() {
+  return BUILTIN_CATALOG_TOOLS.map((item) => {
+    const v16Schema = V16_TOOL_SCHEMAS.get(item.name);
+    const params = parameterOverrides[item.name] ?? item.parameters;
+    const standard = item.source === 'universal-bridge' && !v16Schema;
+    const parameters = standard ? [...params, 'dryRun', ...(params.includes('projectPath') ? ['headless'] : [])] : params;
+    const properties = Object.fromEntries(parameters.map((name) => [
+      name, item.name === 'bridge_create_project' && name === 'projectPath' ? fields.project : fields[name],
+    ]));
+    const required = requiredParameters[item.name];
+    return { ...item, parameters, inputSchema: v16Schema ?? { type: 'object', properties, ...(required && { required }) } };
+  });
+}
+
 /**
  * 根据参数名列表生成示例参数对象
  * @param {string[]} params
@@ -373,12 +450,12 @@ export function loadToolCatalog(studioRoot = process.cwd(), resourceRoot = null)
     }
   }
 
-  for (const builtin of BUILTIN_CATALOG_TOOLS) {
+  for (const builtin of getBuiltinCatalogTools()) {
     if (seen.has(builtin.name)) continue;
     seen.add(builtin.name);
     items.push({
       ...builtin,
-      sampleArgs: buildSampleArgs(builtin.parameters),
+      sampleArgs: { ...buildSampleArgs(builtin.parameters), ...(builtin.parameters.includes('version') && { version: '16' }) },
     });
   }
 

@@ -59,6 +59,9 @@ function Copy-RelativePath {
 Copy-RelativePath -RelativePath 'package.json'
 Copy-RelativePath -RelativePath 'src'
 Copy-RelativePath -RelativePath 'scripts'
+Copy-RelativePath -RelativePath 'docs\V16_MCP_TOOL_GUIDE.md'
+Copy-RelativePath -RelativePath 'docs\fixtures\v16-lad\templates'
+Copy-RelativePath -RelativePath 'node_modules\@xmldom\xmldom'
 Copy-RelativePath -RelativePath 'LICENSE' -Optional
 Copy-RelativePath -RelativePath 'THIRD-PARTY-NOTICES.md' -Optional
 
@@ -102,7 +105,7 @@ TIA MCP Studio 便携版 (Portable Edition)
 
 一、运行要求
 1. Windows 10 / 11 (x64)
-2. 已安装 Node.js 24.0+（零外部 npm 依赖，无需联网 npm install）
+2. 已安装 Node.js 24.0+（运行依赖已随包分发，无需联网 npm install）
 3. 需控制本机博途时：已安装 TIA Portal（如 V21）及对应 Openness 组件，
    且当前 Windows 用户已加入 "Siemens TIA Portal Openness Users" 或 "Siemens TIA Openness" 组。
 

@@ -64,3 +64,20 @@
 `bridge_import_hmi_tags` 和 `bridge_import_hmi_screen` 显式传入 `save: false`，返回 `saved=false`。会话内可读回两个临时对象，关闭重开后两者均未落盘。端到端脚本返回退出码 0。复查临时传输文件、HMI 请求目录和测试工程副本均为 0，Portal 进程列表恢复到测试前的两个 PID。
 
 宿主机离线测试 111 项全部通过，V16–V21 通用 Bridge 动作计数为 24。离线统计的范围为 `tests/` 中除依赖 Electron 和 Windows 打包产物的 `e2e.test.js` 外的测试文件。
+
+## LAD 架构重构 P0
+
+2026 年 11 月 29 日在 VMware 中使用 TIA Portal V16 PublicAPI `16.0.0.0`、Node.js `24.14.1` 和带 S7-1200 CPU 1212C V4.4 的样板工程副本。四个模板由 V16 Openness 原生导出，导出前逐个编译均为 0 错误、0 警告。 [模板清单和来源](fixtures/v16-lad/templates/README.md)
+
+| MCP 操作 | 耗时 | 验证 |
+| --- | ---: | --- |
+| 预热并打开样板副本 | 13.839 秒 | 冷启常驻 Portal |
+| SCL 生成 `P0ValueCore` | 13.282 秒 | 0 错误、0 警告，保存成功 |
+| 模板生成 `P0LineLogic` | 2.482 秒 | LAD 调用 `DInt` SCL 多重背景实例，0 错误、0 警告，保存成功 |
+| 局部换符号、改标题和追加许可网络 | 1.322 秒 | 复用 `AlternateEnable`，新增 `AuxPermit` 和 `AuxAuthorized`，0 错误、0 警告，保存成功 |
+| 未声明全局操作数 | 0.649 秒 | 1 错误、0 警告。诊断定位 `P0RollbackProbe` 的网络 1，含 `repairHint`。`saved=false`、`rolledBack=true`、`rollbackCompiled=true` |
+| 重开、导出回读、再编译 | 12.583 秒、7.002 秒、2.555 秒 | 读回 2 个网络、修改后的标题和操作数，再编译 0 错误、0 警告 |
+
+上述提交前测试经 MCP stdio 执行，测试脚本退出码为 0。增量预览给新网络分配新十进制 UId。V16 导入后原生导出会按网络重编号，连接关系和符号回读一致。客户机临时传输文件、请求目录、备份和测试副本均为 0，Portal 进程列表恢复到测试前状态。
+
+宿主机 120 项离线测试全部通过，其中 9 项覆盖模板、增量操作、门禁和手册。通用 Bridge 仍为 24 项。便携目录包验证可以加载 4 个模板和 42 项工具手册。 [工具手册](V16_MCP_TOOL_GUIDE.md)

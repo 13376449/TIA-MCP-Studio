@@ -6,10 +6,11 @@ export const V16_SCAFFOLD_SCHEMA = {
   type: 'object',
   required: ['spec'],
   properties: {
-    version: { type: 'string', enum: ['16'] },
-    dryRun: { type: 'boolean', default: true },
+    version: { type: 'string', enum: ['16'], default: '16', description: '目标 TIA Portal V16。填写字符串 "16"。' },
+    dryRun: { type: 'boolean', default: true, description: '默认 true，校验后返回输出路径。false 复制样板、生成、编译、保存和重开。' },
     spec: {
       type: 'object',
+      description: '工程名、绝对输出目录、绝对 .ap16 样板路径、PLC 源码与标签以及经典 HMI 画面定义。',
       required: ['projectName', 'directoryPath', 'templateProjectPath', 'plc', 'hmi'],
       properties: {
         projectName: { type: 'string' },

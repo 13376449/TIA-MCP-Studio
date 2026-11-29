@@ -12,6 +12,10 @@ import { createV16SessionManager } from './v16SessionManager.js';
 import { preflightScl } from '../gateway/preflightScl.js';
 import { validateLadBlockSpec } from './ladSpec.js';
 import { buildLadBlockXml } from './ladXmlBuilder.js';
+import { instantiateLadTemplate, listLadTemplates } from './ladTemplateEngine.js';
+import { patchLadBlock } from './ladRoundtrip.js';
+import { checkIdentifier } from './ladNativeXml.js';
+import { getV16ToolGuide } from './v16ToolGuide.js';
 import { parseCompileDiagnostics } from './compileDiagnosticsParser.js';
 import { validateClassicHmiSpec } from './classicHmiSpec.js';
 import { buildClassicHmiScreenXml, buildClassicHmiTagTableXml } from './classicHmiXmlBuilder.js';
@@ -60,6 +64,9 @@ const CONTENT_IMPORT_ACTIONS = new Set([
 const SCL_BUILD = 'build_and_import_scl';
 const LAD_BUILD = 'build_lad_block';
 const HMI_BUILD = 'build_classic_hmi';
+const LAD_TEMPLATE = 'instantiate_lad_template';
+const LAD_PATCH = 'patch_lad_block';
+const nativeLadRequest = Symbol('native LAD request');
 const DIAGNOSTIC_ACTIONS = new Set([SCL_BUILD, LAD_BUILD, HMI_BUILD, 'compile_hmi']);
 const HMI_IMPORTS = new Set(['import_hmi_tags', 'import_hmi_screen']);
 const SINGLE_SHOT_ACTIONS = new Set(['probe', 'list_projects', 'scaffold_project']);
@@ -168,10 +175,21 @@ export function createUniversalBridge(options = {}) {
     }
     if (action === 'session_status') return { ok: true, action, version, ...session.status() };
     if (action === 'session_close') return { ok: true, action, version, ...(await session.close()) };
+    if (action === 'get_tool_guide') {
+      try {
+        return { ok: true, action, version, ...getV16ToolGuide(params.toolName) };
+      } catch (error) {
+        return failure(error.message);
+      }
+    }
 
     const sessionRequested = params.useSession ?? (params.oneShot !== true);
+    if (action === LAD_TEMPLATE || action === LAD_PATCH) {
+      return runNativeLad(action, params, sessionRequested);
+    }
+    const nativeInput = action === LAD_BUILD && params[nativeLadRequest] === true;
     let hmiBuild;
-    if (action === LAD_BUILD || action === HMI_BUILD) {
+    if ((action === LAD_BUILD && !nativeInput) || action === HMI_BUILD) {
       for (const key of ['dryRun', 'compile', 'save', 'useSession']) {
         if (params[key] !== undefined && typeof params[key] !== 'boolean') {
           return failure(`${key} must be a boolean.`);
@@ -254,7 +272,7 @@ export function createUniversalBridge(options = {}) {
     if (action === LAD_BUILD || action === HMI_BUILD) {
       effectiveParams.autoCompile = params.compile !== false;
     }
-    if (action === LAD_BUILD) effectiveParams.blockName = params.spec.name;
+    if (action === LAD_BUILD && !nativeInput) effectiveParams.blockName = params.spec.name;
     let generatedSourcePath = '';
 
     // 针对导入动作：若传入内存 content/sclContent/xmlContent 且未提供有效磁盘 sourcePath，自动补 UTF-8 BOM 落盘
@@ -324,6 +342,10 @@ export function createUniversalBridge(options = {}) {
     if (effectiveParams.autoCompile !== undefined) {
       addArgument('-AutoCompile', effectiveParams.autoCompile ? 'true' : 'false');
     }
+    if (nativeInput) {
+      addArgument('-NativeLad', 'true');
+      if (effectiveParams.expectedLadPath) addArgument('-ExpectedLadPath', effectiveParams.expectedLadPath);
+    }
     if (effectiveParams.save !== undefined || HMI_IMPORTS.has(action)) {
       addArgument('-Save', String((effectiveParams.save ?? HMI_IMPORTS.has(action)) === true));
     }
@@ -343,7 +365,7 @@ export function createUniversalBridge(options = {}) {
         fs.writeFileSync(specPath, JSON.stringify(scaffold.spec), 'utf8');
         args.push('-SpecPath', specPath);
       }
-      if (action === LAD_BUILD) {
+      if (action === LAD_BUILD && !nativeInput) {
         generatedSourcePath = materializeImportContent(action, buildLadBlockXml(params.spec), effectiveParams);
         addArgument('-SourcePath', generatedSourcePath);
       }
@@ -413,6 +435,67 @@ export function createUniversalBridge(options = {}) {
     } finally {
       if (requestDir) fs.rmSync(requestDir, { recursive: true, force: true });
       if (generatedSourcePath && V16_ONLY_ACTIONS.has(action)) fs.rmSync(generatedSourcePath, { force: true });
+    }
+  }
+
+  async function runNativeLad(action, params, sessionRequested) {
+    const common = { action, version: '16' };
+    let stage = 'preflight';
+    let requestDirectory;
+    try {
+      for (const key of ['dryRun', 'compile', 'save', 'useSession']) {
+        if (params[key] !== undefined && typeof params[key] !== 'boolean') throw new TypeError(key + ' must be a boolean.');
+      }
+      const dryRun = params.dryRun !== false;
+      if (action === LAD_TEMPLATE && params.templateId === undefined && dryRun && params.parameters === undefined) {
+        return { ...common, ok: true, dryRun, stage, templates: listLadTemplates() };
+      }
+      if (!dryRun) {
+        if (params.save && params.compile === false) throw new TypeError('Saving requires a successful compile.');
+        if (!params.projectPath && (!sessionRequested || !session.status().projectPath)) {
+          throw new TypeError('Set projectPath or open a project in the persistent V16 session.');
+        }
+      }
+      const projectOptions = {
+        version: '16', projectPath: params.projectPath, plcName: params.plcName, useSession: sessionRequested,
+        timeoutMs: params.timeoutMs, headless: Boolean(params.projectPath),
+      };
+      let preview;
+      let expectedLadPath;
+      if (action === LAD_TEMPLATE) {
+        preview = instantiateLadTemplate(params.templateId, params.parameters);
+      } else if (dryRun) {
+        preview = patchLadBlock(params.xmlContent, params.operations);
+        if (params.blockName && params.blockName !== preview.blockName) throw new TypeError('blockName does not match the XML.');
+      } else {
+        checkIdentifier(params.blockName, 'block name');
+        if (params.xmlContent !== undefined) throw new TypeError('Live patch exports the current block. Omit xmlContent.');
+        stage = 'export';
+        requestDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'tia-v16-lad-native-'));
+        expectedLadPath = path.join(requestDirectory, 'original.xml');
+        const exported = await runAction('export_block', {
+          ...projectOptions, blockName: params.blockName, autoCompile: false, outputPath: expectedLadPath,
+        });
+        if (!exported.ok) throw new Error(exported.error || 'Unable to export the existing LAD block.');
+        projectOptions.plcName = params.plcName ?? exported.plcName;
+        stage = 'patch';
+        preview = patchLadBlock(fs.readFileSync(expectedLadPath, 'utf8'), params.operations);
+      }
+      if (dryRun) return { ...common, ok: true, dryRun, stage, ...preview };
+      requestDirectory ??= fs.mkdtempSync(path.join(os.tmpdir(), 'tia-v16-lad-native-'));
+      const sourcePath = path.join(requestDirectory, 'import.xml');
+      fs.writeFileSync(sourcePath, '\uFEFF' + preview.xmlContent, 'utf8');
+      stage = 'import';
+      const result = await runAction(LAD_BUILD, {
+        ...projectOptions, blockName: preview.blockName, sourcePath, expectedLadPath,
+        compile: params.compile, save: params.save, dryRun: false, [nativeLadRequest]: true,
+      });
+      const { xmlContent, analysis, ...summary } = preview;
+      return { ...summary, ...result, ...common };
+    } catch (error) {
+      return { ...common, ok: false, stage, saved: false, error: error.message };
+    } finally {
+      if (requestDirectory) fs.rmSync(requestDirectory, { recursive: true, force: true });
     }
   }
 
